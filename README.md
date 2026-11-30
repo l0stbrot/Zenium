@@ -14,6 +14,17 @@ The interface is available in **English and German** (automatic by Windows langu
 
 > Zenium is an independent hobby project. It is not affiliated with Helium, imput or Zen Browser.
 
+## Made with AI
+
+To be upfront: Zenium was built with the help of an AI coding assistant. The ideas, the design decisions and
+the testing are mine, most of the code was written by the AI based on that. I wanted the glass look from Zen
+Browser in Helium, and this was the way I could make it happen.
+
+I know some people have mixed feelings about AI-written code, and I understand that. That's why the full
+source is here: you can read exactly what Zenium does before you run it. It has no network access and only
+touches the files listed under [Privacy](#privacy). If you find a bug or something that looks wrong, please
+open an issue. I'm happy about every hint.
+
 ## Requirements
 
 - Windows 10 or 11 (64-bit)
