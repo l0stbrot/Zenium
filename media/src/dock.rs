@@ -243,6 +243,10 @@ pub struct Dock {
     /// abweichendes Ergebnis wartet auf Bestätigung.
     top_resized: bool,
     top_pending: Option<Option<detect::Slot>>,
+    /// Zuletzt geänderte Inhaltsgröße (Fenster wird gezogen): solange nicht suchen.
+    top_resize_at: Option<Instant>,
+    /// Angezeigte Größe oben; läuft weich auf `slot.f` zu.
+    f_anim: f64,
     /// Player sitzt gerade oben (Tastenreihe oben, klappt nach unten auf).
     top: bool,
     pub status: &'static str,
@@ -298,6 +302,8 @@ impl Dock {
             top_dirty: false,
             top_resized: false,
             top_pending: None,
+            top_resize_at: None,
+            f_anim: 1.0,
             top: false,
             status: crate::t("noch nicht erkannt", "not detected yet"),
             surf: Surface::new(),
@@ -423,10 +429,10 @@ impl Dock {
         let r = win::frame_bounds(t);
         let slot = if top_mode { self.slot } else { None };
         // Oben wird der Player bei knappem Platz etwas kleiner gezeichnet (Faktor f).
-        let scale = dpi * slot.map(|sl| sl.f).unwrap_or(1.0);
+        let scale = dpi * if slot.is_some() { self.f_anim } else { 1.0 };
         self.scale = scale;
         let w_dip = match slot {
-            Some(sl) => sl.w as f64 / scale,
+            Some(_) => detect::nat_width(s.width),
             None => {
                 let base = if s.auto_width { self.auto_width.unwrap_or(s.width) } else { s.width };
                 base.min((r.right - r.left) as f64 / scale - s.offset_left - 4.0).max(120.0)
@@ -446,7 +452,7 @@ impl Dock {
         // Für die Kantenerkennung immer die volle Höhe, damit sie nicht mit dem Aufklappen springt.
         self.last_h_px = (lay.h as f64 * scale).round() as i32;
         let (mut x, mut y) = match slot {
-            Some(sl) => (r.left + (r.right - r.left).min(5000) - sl.xr - sl.w, r.top + sl.y),
+            Some(sl) => (r.left + (r.right - r.left).min(5000) - sl.xr - w, r.top + sl.y),
             None if s.auto_width && self.side == Side::Right => {
                 (r.right - (s.offset_left * scale).round() as i32 - w, r.bottom - (s.offset_bottom * scale).round() as i32 - h)
             }
@@ -531,6 +537,17 @@ impl Dock {
                 self.h_dip = lay.compact_h + (lay.h - lay.compact_h) * self.ex();
             }
         }
+        // Größe oben weich anpassen (Platz wird knapper/größer).
+        let f_target = self.slot.map(|sl| sl.f).unwrap_or(self.f_anim);
+        let mut sized = false;
+        if self.top && (self.f_anim - f_target).abs() > 0.002 {
+            let k = (dt / 90.0).min(1.0) as f64;
+            self.f_anim += (f_target - self.f_anim) * k;
+            if (self.f_anim - f_target).abs() <= 0.002 {
+                self.f_anim = f_target;
+            }
+            sized = true;
+        }
         let a_target = if self.shown { 1.0 } else { 0.0 };
         let mut faded = false;
         if self.alpha != a_target {
@@ -544,10 +561,12 @@ impl Dock {
                 faded = true;
             }
         }
-        if resized || faded {
+        if sized {
+            self.update(s, g); // neue Größe und Lage, zeichnet selbst
+        } else if resized || faded {
             self.render(s, g);
         }
-        let running = self.alpha != a_target || self.expand != ex_target || self.leave_since.is_some();
+        let running = self.alpha != a_target || self.expand != ex_target || self.leave_since.is_some() || (self.top && (self.f_anim - f_target).abs() > 0.002);
         if !running {
             self.anim_at = None;
         }
@@ -577,7 +596,7 @@ impl Dock {
         if self.countdown % 2 == 0 {
             self.detect_pixels(s, g);
         }
-        if self.top_dirty || self.countdown % 4 == 0 {
+        if self.top_dirty || self.countdown % 2 == 0 {
             self.detect_top(s, g);
         }
         let playing = self.snap.state.as_ref().map(|x| x.playing).unwrap_or(false);
@@ -625,10 +644,11 @@ impl Dock {
             self.content_top = c.top - r.top;
             self.top_dirty = true;
             self.top_resized = true;
+            self.top_resize_at = Some(Instant::now());
         }
-        // Beim Wechsel sofort suchen; bei Größenänderungen höchstens alle 150 ms (Rest im Takt).
-        let due = self.top_scan_at.map(|at| at.elapsed().as_millis() >= 150).unwrap_or(true);
-        if self.top_dirty && (entered || due) {
+        // Beim Wechsel in den Modus sofort suchen. Während das Fenster gezogen wird, nicht
+        // (Player hängt fest an der Ecke und läuft mit); danach im Takt.
+        if self.top_dirty && (entered || self.slot.is_none() && self.top_scan_at.is_none()) {
             self.scan_top(s, t);
         }
         true
@@ -653,7 +673,7 @@ impl Dock {
         // Nach einer Größenänderung des Fensters sofort übernehmen.
         let near = |a: Option<detect::Slot>, b: Option<detect::Slot>| match (a, b) {
             (None, None) => true,
-            (Some(a), Some(b)) => (a.f - b.f).abs() < 0.11 && (a.y - b.y).abs() <= 4 && (a.w - b.w).abs() <= 12 && a.xr == b.xr,
+            (Some(a), Some(b)) => (a.f - b.f).abs() < 0.05 && a.y == b.y && a.xr == b.xr,
             _ => false,
         };
         let resized = std::mem::take(&mut self.top_resized);
@@ -674,6 +694,12 @@ impl Dock {
         if slot == self.slot {
             return false;
         }
+        // Größe weich nachführen; beim ersten Erscheinen gleich in der richtigen Größe.
+        match (self.slot, slot) {
+            (Some(_), Some(_)) if self.shown => crate::start_anim(),
+            (_, Some(n)) => self.f_anim = n.f,
+            _ => {}
+        }
         self.slot = slot;
         self.last_rect = RECT::default();
         true
@@ -686,6 +712,10 @@ impl Dock {
         }
         let t = tracker::target();
         if t.is_invalid() || unsafe { IsIconic(t).as_bool() } || win::is_fullscreen(t) || win::is_cloaked(t) {
+            return;
+        }
+        // Fenster wird gerade gezogen: erst danach messen.
+        if self.top_resize_at.map(|at| at.elapsed().as_millis() < 250).unwrap_or(false) {
             return;
         }
         // Mit Platz nur prüfen, solange Helium vorne ist (dort ändert sich etwas).

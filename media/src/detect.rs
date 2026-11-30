@@ -176,44 +176,44 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
         }
     }
 
-    const F_MIN: f64 = 0.6; // Tastenreihe gut 27 DIP hoch, passt in jede Tableiste
-    const F_MAX: f64 = 1.6;
-    let margin = px(12.0);
-    let (lo, hi) = (px(8.0), w - px(146.0)); // rechts bleiben die Fenstertasten frei
-    let need0 = px(46.0 * F_MIN).max(1) as u16;
-    let min_run = px(170.0 * F_MIN) + 2 * margin;
-
-    // Der Player ist fest rechts angeheftet (vor den Fenstertasten). Gesucht wird nur die oberste
-    // Zeile, in der die freie Strecke bis an diesen rechten Rand reicht und lang genug ist.
-    let mut found: Option<(i32, i32, i32)> = None; // (y, x0, x1)
-    for y in 0..=(h - need0 as i32) {
-        let mut x = hi;
-        while x > lo && down[(y * w + x - 1) as usize] >= need0 {
-            x -= 1;
-        }
-        if hi - x >= min_run {
-            found = Some((y, x, hi));
-            break;
-        }
+    // Der Player hat oben eine feste Stelle: rechts vor den Fenstertasten, etwas Abstand nach oben.
+    // Gesucht wird nur, wie groß er dort sein darf: die ganze Fläche (Breite nat_w * f, Höhe
+    // 42 DIP * f) muss frei sein. Kleiner als F_MIN: ausblenden.
+    let nat_w = nat_width(want_w);
+    let x1 = w - px(RIGHT_DIP);
+    if x1 <= px(68.0) {
+        return None;
     }
-    let (y, x0, x1) = found?;
-    let room = x1 - x0 - 2 * margin;
-    // Der ganze Player wird gleichmäßig skaliert (f), so groß wie die freie Fläche in seinen Spalten
-    // erlaubt (Karte eingeklappt 42 DIP * f hoch), auch über 100 %. Er sitzt oben am Anfang der freien
-    // Fläche und darf über die Tabzeile hinaus nach unten reichen, wenn dort frei ist.
-    // Breite passend zur Größe: das Layout hat immer seine natürliche Breite, nichts wird auseinandergezogen.
-    let nat_w = want_w.clamp(200.0, 260.0);
-    let ext_at = |pw: i32| (x1 - margin - pw..x1 - margin).map(|x| down[(y * w + x) as usize]).min().unwrap_or(0) as i32;
+    // Oberkante: ab TOP_DIP die erste Zeile, ab der es rechts frei ist (Fensterrahmen, Linien und
+    // Kanten oben unterscheiden sich je nach Fensterzustand um ein paar Pixel).
+    let need_min = px(42.0 * F_MIN);
+    let y0 = (px(TOP_DIP)..=px(TOP_DIP + 8.0)).find(|&y| y + need_min <= h && (x1 - px(60.0)..x1).all(|x| down[(y * w + x) as usize] as i32 >= need_min))?;
+    let fits = |f: f64| {
+        let (pw, ph) = (px(nat_w * f), px(42.0 * f));
+        let x0 = x1 - pw;
+        x0 >= px(8.0) && y0 + ph <= h && (x0..x1).all(|x| down[(y0 * w + x) as usize] as i32 >= ph)
+    };
     let mut f = F_MAX;
-    let mut pw = room.min(px(nat_w * f));
-    while f > F_MIN && (px(42.0 * f) > ext_at(pw) || px(nat_w * f) > room) {
-        f = ((f - 0.05) * 100.0).round() / 100.0;
-        pw = room.min(px(nat_w * f));
+    while f >= F_MIN && !fits(f) {
+        f -= 0.02;
     }
-    let f = f.max(F_MIN);
-    let px0 = x1 - margin - pw;
-    let yy = y;
-    Some(Slot { xr: w - (px0 + pw), y: yy, w: pw, f })
+    if f < F_MIN {
+        return None;
+    }
+    let pw = px(nat_w * f);
+    Some(Slot { xr: w - x1, y: y0, w: pw, f })
+}
+
+/// Kleinste/größte Skalierung oben, Abstand vom rechten Rand (Fenstertasten 138 DIP + Luft)
+/// und vom oberen Rand, in DIP.
+pub const F_MIN: f64 = 0.6;
+pub const F_MAX: f64 = 1.6;
+pub const RIGHT_DIP: f64 = 150.0;
+pub const TOP_DIP: f64 = 4.0;
+
+/// Natürliche Breite des Players oben (bei f = 1) in DIP.
+pub fn nat_width(want_w: f64) -> f64 {
+    want_w.clamp(200.0, 260.0)
 }
 
 /// Nur zur Fehlersuche (`Zenium.exe --diag`): beide Aufnahmen der oberen Leisten als BMP und
