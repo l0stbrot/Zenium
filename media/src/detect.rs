@@ -125,7 +125,7 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
 }
 
 /// Auswertung eines Bildes der oberen Leisten (w x h, BGRA).
-/// Frei = die Leistenfarbe der Zeile. `screen`: Bildschirmaufnahme, dort liegt evtl. Glas (Unschärfe,
+/// Frei = die Leistenfarbe der Zeile. Platz immer ganz rechts vor den Fenstertasten (fester Abstand). `screen`: Bildschirmaufnahme, dort liegt evtl. Glas (Unschärfe,
 /// Rauschen) unter der Leiste: dann reicht eine ähnliche Farbe ohne harte Kante zu den Nachbarn. Gewählt wird die oberste Leiste mit genug Platz
 /// (bei Klassisch/Kompakt die Tableiste), darin ganz rechts vor den Fenstertasten. So ist das
 /// Ergebnis bei gleichem Fenster immer gleich und hängt nicht vom vorherigen Platz ab.
@@ -183,24 +183,16 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
     let need0 = px(46.0 * F_MIN).max(1) as u16;
     let min_run = px(170.0 * F_MIN) + 2 * margin;
 
-    // Oberste Zeile, in der eine ausreichend lange freie Strecke beginnt; dort die breiteste.
+    // Der Player ist fest rechts angeheftet (vor den Fenstertasten). Gesucht wird nur die oberste
+    // Zeile, in der die freie Strecke bis an diesen rechten Rand reicht und lang genug ist.
     let mut found: Option<(i32, i32, i32)> = None; // (y, x0, x1)
     for y in 0..=(h - need0 as i32) {
-        let mut x = lo;
-        while x < hi {
-            if down[(y * w + x) as usize] < need0 {
-                x += 1;
-                continue;
-            }
-            let s = x;
-            while x < hi && down[(y * w + x) as usize] >= need0 {
-                x += 1;
-            }
-            if x - s >= min_run && found.map(|b| x - s > b.2 - b.1).unwrap_or(true) {
-                found = Some((y, s, x));
-            }
+        let mut x = hi;
+        while x > lo && down[(y * w + x - 1) as usize] >= need0 {
+            x -= 1;
         }
-        if found.is_some() {
+        if hi - x >= min_run {
+            found = Some((y, x, hi));
             break;
         }
     }
