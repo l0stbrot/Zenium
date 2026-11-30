@@ -124,3 +124,6 @@ Zenium is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
 You may use, change and share it for any **noncommercial** purpose, as long as you keep the license and the
 `Required Notice:` line. Commercial use is not allowed.
 Note: because of the noncommercial clause, this is *source-available*, not "open source" in the OSI sense.
+
+Zenium.exe includes third-party components (Rust crates, the Rust standard library and the MinGW-w64
+runtime) under their own permissive licenses, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
