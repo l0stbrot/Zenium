@@ -103,7 +103,7 @@ fn print_top(top: HWND, frame: RECT, w: i32, h: i32, buf: &mut Vec<u32>) -> bool
 /// Sucht in den Leisten über der Seite eine freie, ruhige Fläche für den Player.
 /// `content_top`: Oberkante der Seite (Bildschirmpixel). `want_w`: gewünschte Breite in DIP.
 /// `own`: eigenes Player-Fenster (Bildschirmpixel), falls es bei der Bildschirmaufnahme mit im Bild ist.
-/// Erst Heliums eigenes Bild (PrintWindow), findet das nichts, die Bildschirmaufnahme.
+/// Heliums eigenes Bild (PrintWindow); nur wenn das nicht geht, die Bildschirmaufnahme.
 #[allow(clippy::too_many_arguments)]
 pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f64, own: Option<RECT>, buf: &mut Vec<u32>) -> Option<Slot> {
     let px = |dip: f64| (dip * scale).round() as i32;
@@ -112,10 +112,10 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
     if w < px(300.0) || h < px(24.0) {
         return None;
     }
+    // Liefert Helium ein Bild, gilt nur dessen Ergebnis. Ein Wechsel zwischen beiden Quellen
+    // (andere Farben, Glas nur in der Aufnahme) ließe den Player sonst hin und her springen.
     if print_top(top, frame, w, h, buf) {
-        if let Some(sl) = find_slot(buf, w, h, scale, want_w, None, false) {
-            return Some(sl);
-        }
+        return find_slot(buf, w, h, scale, want_w, None, false);
     }
     if !capture(frame.left, frame.top, w, h, buf) {
         return None;

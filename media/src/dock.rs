@@ -239,6 +239,10 @@ pub struct Dock {
     content_key: (i32, i32, i32, i32),
     top_scan_at: Option<Instant>,
     top_dirty: bool,
+    /// Fenstergröße/Leisten haben sich geändert (neues Ergebnis sofort übernehmen),
+    /// abweichendes Ergebnis wartet auf Bestätigung.
+    top_resized: bool,
+    top_pending: Option<Option<detect::Slot>>,
     /// Player sitzt gerade oben (Tastenreihe oben, klappt nach unten auf).
     top: bool,
     pub status: &'static str,
@@ -292,6 +296,8 @@ impl Dock {
             content_key: (0, 0, 0, 0),
             top_scan_at: None,
             top_dirty: false,
+            top_resized: false,
+            top_pending: None,
             top: false,
             status: crate::t("noch nicht erkannt", "not detected yet"),
             surf: Surface::new(),
@@ -618,6 +624,7 @@ impl Dock {
             self.content_key = key;
             self.content_top = c.top - r.top;
             self.top_dirty = true;
+            self.top_resized = true;
         }
         // Beim Wechsel sofort suchen; bei Größenänderungen höchstens alle 150 ms (Rest im Takt).
         let due = self.top_scan_at.map(|at| at.elapsed().as_millis() >= 150).unwrap_or(true);
@@ -641,6 +648,29 @@ impl Dock {
         } else {
             crate::t("Tabs oben, kein freier Platz", "tabs on top, no free spot")
         };
+        // Beruhigung: kleine Messschwankungen (Rauschen, Hover-Effekte) zählen als „gleich“,
+        // echte Änderungen gelten erst, wenn zwei Messungen hintereinander dasselbe sagen.
+        // Nach einer Größenänderung des Fensters sofort übernehmen.
+        let near = |a: Option<detect::Slot>, b: Option<detect::Slot>| match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => (a.f - b.f).abs() < 0.11 && (a.y - b.y).abs() <= 4 && (a.w - b.w).abs() <= 12 && a.xr == b.xr,
+            _ => false,
+        };
+        let resized = std::mem::take(&mut self.top_resized);
+        if near(slot, self.slot) && !resized {
+            self.top_pending = None;
+            return false;
+        }
+        if !resized && self.slot.is_some() {
+            match self.top_pending {
+                Some(p) if near(p, slot) => {}
+                _ => {
+                    self.top_pending = Some(slot);
+                    return false;
+                }
+            }
+        }
+        self.top_pending = None;
         if slot == self.slot {
             return false;
         }

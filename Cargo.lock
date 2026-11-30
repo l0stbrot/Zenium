@@ -233,7 +233,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "zenium"
-version = "1.2.6"
+version = "1.2.7"
 dependencies = [
  "windows",
  "zenium-glass",
@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "zenium-media"
-version = "1.2.6"
+version = "1.2.7"
 dependencies = [
  "serde",
  "serde_json",
