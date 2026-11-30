@@ -713,8 +713,8 @@ fn page_media(p: &mut Painter, v: &zenium_media::View) -> f32 {
     let r = p.card(y, ROW, Some(I_GLASS), t("Farbe der Tableiste übernehmen", "Match the tab bar color"), t("Sonst Standardfarbe passend zu Hell/Dunkel", "Otherwise a default color for light/dark"), CW - 200.0);
     p.toggle(W_M_COLOR, r, s.match_bar_color);
     y += ROW + GAP;
-    let wdesc = if s.auto_width { format!("{} {}", t("Erkannt", "Detected"), v.width_status) } else { format!("{}: {} px", t("Feste Breite", "Fixed width"), s.width.round()) };
-    let r = p.card(y, ROW, Some(I_WIDTH), t("Breite automatisch anpassen", "Adjust width automatically"), &wdesc, CW - 200.0);
+    let wdesc = if s.auto_width { format!("{}: {}", t("Erkannt", "Detected"), v.width_status) } else { format!("{}: {} px", t("Feste Breite", "Fixed width"), s.width.round()) };
+    let r = p.card(y, ROW, Some(I_WIDTH), t("Lage und Breite automatisch", "Automatic position and width"), &wdesc, CW - 200.0);
     p.toggle(W_M_WIDTH, r, s.auto_width);
     y += ROW + GAP;
     let r = p.card(y, ROW, Some(I_MOVE), t("Position und Breite", "Position and width"), t("Player in Helium ziehen, rechter Rand ändert die Breite", "Drag the player inside Helium, the right edge changes the width"), CW - 200.0);

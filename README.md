@@ -6,8 +6,10 @@ and it does not change any Helium files.
 It adds two features in one lightweight process (about 0.7 MB, Rust, no runtime needed):
 
 - **Glass tab bar:** makes Helium's tab bar see-through with an acrylic (frosted) or clear glass effect.
-- **Media player:** a compact player at the bottom of the tab bar with cover art, play/pause, previous/next,
-  ±10 seconds and volume. It expands when you hover over it.
+- **Media player:** a compact player with cover art, play/pause, previous/next, ±10 seconds and volume.
+  It expands when you hover over it. The tab layout is detected automatically: with vertical tabs it sits
+  at the bottom of the tab bar (left or right), with Classic, Dynamic or Compact tabs it takes a free,
+  plain spot in the bars at the top (it hides when there is none).
 
 The interface is available in **English and German** (automatic by Windows language, or set it under
 *General › Language*). Colors follow the Windows light/dark mode and accent color.

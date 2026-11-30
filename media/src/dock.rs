@@ -166,6 +166,34 @@ fn layout(w: f32, tabs: usize, skip: bool) -> Layout {
     Layout { h: y, compact_h: 6.0 + 34.0 + 6.0, tabs: tab_rects, cover, text_x: 58.0, row_y, track, seek, t_left, t_right, mini, btns }
 }
 
+/// Spiegelt das Layout senkrecht: Tastenreihe oben, Rest klappt nach unten auf
+/// (für den Platz in den waagerechten Leisten oben im Fenster).
+fn flip(mut l: Layout) -> Layout {
+    let h = l.h;
+    let f = |r: D2D_RECT_F| rf(r.left, h - r.bottom, r.right, h - r.top);
+    l.tabs = l.tabs.into_iter().map(f).collect();
+    l.cover = f(l.cover);
+    l.row_y = l.cover.top;
+    l.track = f(l.track);
+    l.seek = f(l.seek);
+    l.t_left = l.t_left.map(f);
+    l.t_right = l.t_right.map(f);
+    l.mini = l.mini.map(f);
+    l.btns = l.btns.into_iter().map(|(hit, r)| (hit, f(r))).collect();
+    l
+}
+
+/// Wo Helium seine Tabs hat (automatisch aus der Lage des Seiteninhalts erkannt).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Side {
+    /// Vertikale Tabs links: Player unten in der Seitenleiste.
+    Left,
+    /// Vertikale Tabs rechts.
+    Right,
+    /// Klassisch, Dynamisch, Kompakt: Player an einem freien Platz in den Leisten oben.
+    Top,
+}
+
 fn ease(t: f32) -> f32 {
     // sanft an- und auslaufend
     let t = t.clamp(0.0, 1.0);
@@ -201,6 +229,16 @@ pub struct Dock {
     pending_hits: u32,
     last_h_px: i32,
     layout_works: bool,
+    side: Side,
+    /// Freier Platz oben (nur Side::Top), Seitenoberkante relativ zum Fenster, Inhaltsgröße
+    /// beim letzten Suchen, Zeitpunkt der letzten Suche, Suche nachholen.
+    slot: Option<detect::Slot>,
+    content_top: i32,
+    content_key: (i32, i32, i32, i32),
+    top_scan_at: Option<Instant>,
+    top_dirty: bool,
+    /// Player sitzt gerade oben (Tastenreihe oben, klappt nach unten auf).
+    top: bool,
     pub status: &'static str,
     surf: Surface,
     scale: f64,
@@ -246,6 +284,13 @@ impl Dock {
             pending_hits: 0,
             last_h_px: 0,
             layout_works: false,
+            side: Side::Left,
+            slot: None,
+            content_top: 0,
+            content_key: (0, 0, 0, 0),
+            top_scan_at: None,
+            top_dirty: false,
+            top: false,
             status: crate::t("noch nicht erkannt", "not detected yet"),
             surf: Surface::new(),
             scale: 1.0,
@@ -342,7 +387,9 @@ impl Dock {
         if visible {
             self.layout_works = self.detect_layout(s, t);
         }
-        let collapsed_hidden = s.auto_width && self.collapsed && !self.edit;
+        let top_mode = s.auto_width && self.side == Side::Top;
+        // Oben ohne freien Platz: ausblenden (im Anpassen-Modus unten links wie von Hand).
+        let collapsed_hidden = s.auto_width && !self.edit && if top_mode { self.slot.is_none() } else { self.collapsed };
         let wanted = s.enabled && visible && !collapsed_hidden && (self.edit || !s.hide_when_no_media || self.snap.state.is_some());
 
         if !wanted {
@@ -364,14 +411,22 @@ impl Dock {
             owner_changed = true;
         }
 
-        let scale = win::dpi_scale(t);
-        self.scale = scale;
+        let dpi = win::dpi_scale(t);
         let r = win::frame_bounds(t);
-        let base = if s.auto_width { self.auto_width.unwrap_or(s.width) } else { s.width };
-        let w_dip = base.min((r.right - r.left) as f64 / scale - s.offset_left - 4.0).max(120.0);
+        let slot = if top_mode { self.slot } else { None };
+        // Oben wird der Player bei knappem Platz etwas kleiner gezeichnet (Faktor f).
+        let scale = dpi * slot.map(|sl| sl.f).unwrap_or(1.0);
+        self.scale = scale;
+        let w_dip = match slot {
+            Some(sl) => sl.w as f64 / scale,
+            None => {
+                let base = if s.auto_width { self.auto_width.unwrap_or(s.width) } else { s.width };
+                base.min((r.right - r.left) as f64 / scale - s.offset_left - 4.0).max(120.0)
+            }
+        };
         self.w_dip = w_dip as f32;
-        let skip = s.show_skip_buttons;
-        let lay = layout(self.w_dip, self.tabs_count(s), skip);
+        self.top = slot.is_some();
+        let lay = self.cur_layout(s);
         self.compact_on = s.compact && !self.edit;
         let h_dip = lay.compact_h + (lay.h - lay.compact_h) * self.ex();
         self.h_dip = h_dip;
@@ -382,8 +437,13 @@ impl Dock {
         let h = (lay.h as f64 * scale).round() as i32;
         // Für die Kantenerkennung immer die volle Höhe, damit sie nicht mit dem Aufklappen springt.
         self.last_h_px = (lay.h as f64 * scale).round() as i32;
-        let mut x = r.left + (s.offset_left * scale).round() as i32;
-        let mut y = r.bottom - (s.offset_bottom * scale).round() as i32 - h;
+        let (mut x, mut y) = match slot {
+            Some(sl) => (r.left + sl.x, r.top + sl.y),
+            None if s.auto_width && self.side == Side::Right => {
+                (r.right - (s.offset_left * scale).round() as i32 - w, r.bottom - (s.offset_bottom * scale).round() as i32 - h)
+            }
+            None => (r.left + (s.offset_left * scale).round() as i32, r.bottom - (s.offset_bottom * scale).round() as i32 - h),
+        };
         x = x.clamp(r.left, r.left.max(r.right - w));
         y = y.clamp(r.top, r.top.max(r.bottom - h));
         let rect = RECT { left: x, top: y, right: x + w, bottom: y + h };
@@ -509,6 +569,9 @@ impl Dock {
         if self.countdown % 2 == 0 {
             self.detect_pixels(s, g);
         }
+        if self.top_dirty || self.countdown % 4 == 0 {
+            self.detect_top(s, g);
+        }
         let playing = self.snap.state.as_ref().map(|x| x.playing).unwrap_or(false);
         if self.shown && playing {
             self.render(s, g); // Fortschritt
@@ -520,18 +583,90 @@ impl Dock {
 
     // ------------------------------------------------------------------ Breite der Tableiste
 
+    /// Erkennt die Tab-Ausrichtung von Helium an der Lage des Seiteninhalts:
+    /// viel Platz links = vertikale Tabs links, rechts = vertikale Tabs rechts,
+    /// sonst Tabs oben (Klassisch, Dynamisch, Kompakt oder eingeklappte Seitenleiste).
     fn detect_layout(&mut self, s: &Settings, t: HWND) -> bool {
         if !s.auto_width {
             return false;
         }
-        let Some(edge) = detect::layout_edge(t, win::frame_bounds(t), win::dpi_scale(t)) else { return false };
-        self.status = crate::t("über das Fensterlayout", "from the window layout");
-        self.apply_edge(s, edge, true);
+        let r = win::frame_bounds(t);
+        let Some(c) = detect::content_rect(t, r) else { return false };
+        let sc = win::dpi_scale(t);
+        let left = (c.left - r.left) as f64 / sc;
+        let right = (r.right - c.right) as f64 / sc;
+        if left >= 100.0 || right >= 100.0 {
+            let side = if left >= right { Side::Left } else { Side::Right };
+            if side != self.side {
+                self.side = side;
+                self.last_rect = RECT::default();
+            }
+            self.status = if side == Side::Left {
+                crate::t("vertikale Tabs links", "vertical tabs on the left")
+            } else {
+                crate::t("vertikale Tabs rechts", "vertical tabs on the right")
+            };
+            self.apply_edge(s, if side == Side::Left { left } else { right }, true);
+            return true;
+        }
+        let key = (c.left - r.left, c.top - r.top, c.right - c.left, c.bottom - c.top);
+        let entered = self.side != Side::Top;
+        if entered || key != self.content_key {
+            self.side = Side::Top;
+            self.content_key = key;
+            self.content_top = c.top - r.top;
+            self.top_dirty = true;
+        }
+        // Beim Wechsel sofort suchen; bei Größenänderungen höchstens alle 150 ms (Rest im Takt).
+        let due = self.top_scan_at.map(|at| at.elapsed().as_millis() >= 150).unwrap_or(true);
+        if self.top_dirty && (entered || due) {
+            self.scan_top(s, t);
+        }
         true
     }
 
+    /// Freien Platz oben suchen. Liefert true, wenn sich Platz oder Sichtbarkeit geändert haben.
+    fn scan_top(&mut self, s: &Settings, t: HWND) -> bool {
+        let r = win::frame_bounds(t);
+        let own = self.shown.then_some(self.last_rect);
+        let mut buf = std::mem::take(&mut self.pixbuf);
+        let slot = detect::top_slot(t, r, r.top + self.content_top, win::dpi_scale(t), s.width, own, self.slot, &mut buf);
+        self.pixbuf = buf;
+        self.top_scan_at = Some(Instant::now());
+        self.top_dirty = false;
+        self.status = if slot.is_some() {
+            crate::t("Tabs oben, freier Platz gefunden", "tabs on top, free spot found")
+        } else {
+            crate::t("Tabs oben, kein freier Platz", "tabs on top, no free spot")
+        };
+        if slot == self.slot {
+            return false;
+        }
+        self.slot = slot;
+        self.last_rect = RECT::default();
+        true
+    }
+
+    /// Im Takt: Platz oben prüfen (Tabs können dazukommen, Leisten sich ändern).
+    fn detect_top(&mut self, s: &Settings, g: &Gfx) {
+        if !s.auto_width || self.side != Side::Top || self.drag.is_some() || self.hover_in {
+            return;
+        }
+        let t = tracker::target();
+        if t.is_invalid() || unsafe { IsIconic(t).as_bool() } || win::is_fullscreen(t) || win::is_cloaked(t) {
+            return;
+        }
+        // Mit Platz nur prüfen, solange Helium vorne ist (dort ändert sich etwas).
+        if self.slot.is_some() && !self.top_dirty && unsafe { GetForegroundWindow() } != t {
+            return;
+        }
+        if self.scan_top(s, t) {
+            self.update(s, g);
+        }
+    }
+
     fn detect_pixels(&mut self, s: &Settings, g: &Gfx) {
-        if !s.auto_width || self.drag.is_some() || self.layout_works {
+        if !s.auto_width || self.drag.is_some() || self.layout_works || self.side != Side::Left {
             return;
         }
         let t = tracker::target();
@@ -597,15 +732,23 @@ impl Dock {
         let d = |dip: f64| (dip * sc).round() as i32;
         let (mx, my) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
         let mut pts = Vec::new();
-        if s.offset_bottom >= 4.0 {
+        if self.top {
+            // Oben: links und rechts neben der Tastenreihe.
+            let cy = r.top + (self.cur_layout(s).compact_h as f64 * self.scale / 2.0).round() as i32;
+            pts.push(POINT { x: r.left - d(5.0), y: cy });
+            pts.push(POINT { x: r.right + d(5.0), y: cy });
+            pts.push(POINT { x: r.right + d(9.0), y: cy });
+        } else if s.offset_bottom >= 4.0 {
             pts.push(POINT { x: mx, y: r.bottom + d(s.offset_bottom / 2.0) });
         }
-        if s.offset_left >= 4.0 {
+        if s.offset_left >= 4.0 && !self.top {
             pts.push(POINT { x: r.left - d(s.offset_left / 2.0), y: my });
         }
-        pts.push(POINT { x: r.left + d(6.0), y: r.top - d(4.0) });
-        pts.push(POINT { x: r.right - d(6.0), y: r.top - d(4.0) });
-        pts.push(POINT { x: r.right + d(3.0), y: my });
+        if !self.top {
+            pts.push(POINT { x: r.left + d(6.0), y: r.top - d(4.0) });
+            pts.push(POINT { x: r.right - d(6.0), y: r.top - d(4.0) });
+            pts.push(POINT { x: r.right + d(3.0), y: my });
+        }
 
         let mut counts: Vec<(u32, u32)> = Vec::new();
         unsafe {
@@ -666,23 +809,29 @@ impl Dock {
         let vm = self.vol_mode;
         let snap = &self.snap;
         let pal = &self.pal;
-        let (hover, pressed, edit) = (self.hover, self.pressed, self.edit);
+        let (hover, pressed, edit, top) = (self.hover, self.pressed, self.edit, self.top);
         let _ = self.surf.draw(g, w, h, sc, |p| {
-            draw(p, pal, &lay, wd, hd, ex, snap, hover, pressed, edit, vol, vm);
+            draw(p, pal, &lay, wd, hd, ex, snap, hover, pressed, edit, vol, vm, top);
         });
         let alpha = (self.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
         self.surf.present(self.hwnd, r.left, r.top, alpha);
     }
 
-    /// Layout in der aktuellen (evtl. halb aufgeklappten) Höhe: Tastenreihe unten.
+    /// Layout des Players: Tastenreihe unten (oben gespiegelt, wenn der Player oben sitzt).
     fn cur_layout(&self, s: &Settings) -> Layout {
-        layout(self.w_dip, self.tabs_count(s), s.show_skip_buttons)
+        let l = layout(self.w_dip, self.tabs_count(s), s.show_skip_buttons);
+        if self.top { flip(l) } else { l }
     }
 
-    /// Sichtbare Karte in Bildschirmpixeln (unten im Fenster, Höhe je nach Aufklappen).
+    /// Sichtbare Karte in Bildschirmpixeln (unten bzw. oben im Fenster, Höhe je nach Aufklappen).
     fn card_rect(&self) -> RECT {
         let mut r = self.last_rect;
-        r.top = r.bottom - (self.h_dip as f64 * self.scale).round() as i32;
+        let h = (self.h_dip as f64 * self.scale).round() as i32;
+        if self.top {
+            r.bottom = r.top + h;
+        } else {
+            r.top = r.bottom - h;
+        }
         r
     }
 
@@ -706,7 +855,8 @@ impl Dock {
     fn in_vol_zone(&self, s: &Settings, x: f32, y: f32) -> bool {
         let lay = self.cur_layout(s);
         let Some((_, v)) = lay.btns.iter().find(|b| b.0 == Hit::Vol) else { return false };
-        x >= lay.seek.left - 6.0 && y >= lay.seek.top - 4.0 && y < v.bottom
+        let (lo, hi) = if self.top { (v.top, lay.seek.bottom + 4.0) } else { (lay.seek.top - 4.0, v.bottom) };
+        x >= lay.seek.left - 6.0 && y >= lo && y < hi
     }
 
     fn volume_at(&self, s: &Settings, x: f32) -> f32 {
@@ -734,8 +884,8 @@ impl Dock {
 
     fn hit(&self, s: &Settings, x: f32, y: f32) -> Hit {
         let lay = self.cur_layout(s);
-        if y < lay.h - self.h_dip {
-            return Hit::None; // über der (eingeklappten) Karte
+        if if self.top { y >= self.h_dip } else { y < lay.h - self.h_dip } {
+            return Hit::None; // außerhalb der (eingeklappten) Karte
         }
         if self.edit {
             if contains(&done_rect(self.w_dip, lay.h), x, y) {
@@ -973,12 +1123,12 @@ fn cover_or_bars(p: &Painter, pal: &Pal, c: Option<&Arc<Cover>>, r: D2D_RECT_F, 
 
 /// `h`: aktuelle Höhe der Karte, `ex`: aufgeklappt 0..1, `vol`: (Lautstärke, stumm), `vol_mode`: Regler zeigen.
 #[allow(clippy::too_many_arguments)]
-fn draw(p: &Painter, pal: &Pal, lay: &Layout, w: f32, card_h: f32, ex: f32, snap: &Snapshot, hover: Hit, pressed: Hit, edit: bool, vol: Option<(f32, bool)>, vol_mode: bool) {
+fn draw(p: &Painter, pal: &Pal, lay: &Layout, w: f32, card_h: f32, ex: f32, snap: &Snapshot, hover: Hit, pressed: Hit, edit: bool, vol: Option<(f32, bool)>, vol_mode: bool, top: bool) {
     let g = p.g;
     // Im Anpassen-Modus tritt der Inhalt zurück, damit die Hinweise lesbar sind.
     let k = if edit { 0.22 } else { 1.0 };
     let h = lay.h;
-    let card = rf(0.0, h - card_h, w, h);
+    let card = if top { rf(0.0, 0.0, w, card_h) } else { rf(0.0, h - card_h, w, h) };
     p.fill_round(card, 12.0, pal.card);
     let st = snap.state.as_ref();
 
@@ -1215,7 +1365,7 @@ pub fn preview(g: &Gfx, dir: &str) {
         let vol = snap.state.as_ref().and_then(|s| s.volume.map(|v| (v, s.muted)));
         let mut surf = Surface::new();
         let (pw, ph) = ((w * sc).round() as i32, (lay.h * sc).round() as i32);
-        let _ = surf.draw(g, pw, ph, sc, |p| draw(p, pal, &lay, w, hd, ease(ex), snap, hover, Hit::None, edit, vol, vm));
+        let _ = surf.draw(g, pw, ph, sc, |p| draw(p, pal, &lay, w, hd, ease(ex), snap, hover, Hit::None, edit, vol, vm, false));
         surf.dump(&format!("{dir}\\dock-{name}.raw"));
     }
 }

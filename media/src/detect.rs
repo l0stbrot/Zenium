@@ -1,4 +1,5 @@
-// Findet heraus, wo die vertikale Tableiste von Helium aufhört.
+// Findet heraus, wo die vertikale Tableiste von Helium aufhört bzw. wo in den waagerechten
+// Leisten (Klassisch, Dynamisch, Kompakt) Platz für den Player ist.
 // Weg 1 (bevorzugt): Fensterlayout. Chromium legt für den Seiteninhalt ein eigenes Kindfenster an
 //   ("Chrome_RenderWidgetHostHWND"). Dessen linke Kante ist genau der rechte Rand der Tableiste,
 //   unabhängig davon, welche Farben die Seite hat.
@@ -8,12 +9,14 @@
 use std::collections::HashMap;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::win;
 
-/// Abstand der Inhaltskante vom linken Fensterrand in DIP, oder None wenn kein Inhaltsfenster gefunden.
-pub fn layout_edge(top: HWND, frame: RECT, scale: f64) -> Option<f64> {
+/// Rechteck des Seiteninhalts (größtes "Chrome_RenderWidgetHostHWND") in Bildschirmpixeln,
+/// oder None wenn keins gefunden wurde.
+pub fn content_rect(top: HWND, frame: RECT) -> Option<RECT> {
     struct Best {
         r: RECT,
         area: i64,
@@ -44,7 +47,168 @@ pub fn layout_edge(top: HWND, frame: RECT, scale: f64) -> Option<f64> {
     if best.r.left < frame.left - 2 || best.r.right > frame.right + 2 {
         return None;
     }
-    Some((best.r.left - frame.left) as f64 / scale)
+    Some(best.r)
+}
+
+/// Freier Platz in den Leisten über der Seite (Tab- und Symbolleiste), relativ zur oberen linken
+/// Fensterecke in physischen Pixeln. `f`: Verkleinerung des Players (1.0 = normal).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Slot {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub f: f64,
+}
+
+/// Helium selbst zeichnen lassen (ohne unseren Player und ohne Glas davor). Nur der obere Streifen
+/// (Breite x Höhe ab der sichtbaren Fensterecke). Liefert false, wenn das Bild leer/schwarz bleibt.
+fn print_top(top: HWND, frame: RECT, w: i32, h: i32, buf: &mut Vec<u32>) -> bool {
+    unsafe {
+        let mut wr = RECT::default();
+        if GetWindowRect(top, &mut wr).is_err() {
+            return false;
+        }
+        // PrintWindow zeichnet ab der Fensterecke inkl. unsichtbarer Ränder: so viel mehr aufnehmen.
+        let (ox, oy) = ((frame.left - wr.left).max(0), (frame.top - wr.top).max(0));
+        let (cw, ch) = (w + ox, h + oy);
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(screen);
+        ReleaseDC(None, screen);
+        let mut ok = false;
+        if let Ok((dib, bits)) = crate::render::new_dib(cw, ch) {
+            let old = SelectObject(mem, dib);
+            // 2 = PW_RENDERFULLCONTENT: auch per GPU gezeichnete Inhalte (Chromium).
+            if PrintWindow(top, mem, PRINT_WINDOW_FLAGS(2)).as_bool() {
+                let all = std::slice::from_raw_parts(bits as *const u32, (cw * ch) as usize);
+                buf.clear();
+                buf.reserve((w * h) as usize);
+                for y in 0..h {
+                    let row = ((y + oy) * cw + ox) as usize;
+                    buf.extend_from_slice(&all[row..row + w as usize]);
+                }
+                // Schwarzes/leeres Bild = PrintWindow hat nichts geliefert.
+                let filled = buf.iter().step_by(37).filter(|&&p| p & 0xFFFFFF != 0).count();
+                ok = filled * 5 > buf.len() / 37;
+            }
+            SelectObject(mem, old);
+            let _ = DeleteObject(dib);
+        }
+        let _ = DeleteDC(mem);
+        ok
+    }
+}
+
+/// Sucht in den Leisten über der Seite eine freie, einfarbige Fläche für den Player.
+/// `content_top`: Oberkante der Seite (Bildschirmpixel). `want_w`: gewünschte Breite in DIP.
+/// `own`: eigenes Player-Fenster (Bildschirmpixel), falls es bei der Notlösung mit im Bild ist.
+/// `cur`: bisheriger Platz; bleibt er frei, wird er behalten (kein Springen).
+#[allow(clippy::too_many_arguments)]
+pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f64, own: Option<RECT>, cur: Option<Slot>, buf: &mut Vec<u32>) -> Option<Slot> {
+    let px = |dip: f64| (dip * scale).round() as i32;
+    let w = (frame.right - frame.left).min(5000);
+    let h = (content_top - frame.top).min(px(240.0));
+    if w < px(300.0) || h < px(26.0) {
+        return None;
+    }
+    let printed = print_top(top, frame, w, h, buf);
+    if !printed && !capture(frame.left, frame.top, w, h, buf) {
+        return None;
+    }
+    let at = |x: i32, y: i32| buf[(y * w + x) as usize] & 0xFFFFFF;
+
+    // Hintergrund je Zeile: Farbe am linken Rand (dort ist in allen Layouts Leistenfläche).
+    // Ist der linke Rand nicht einfarbig, die häufigste Farbe der Zeile.
+    let lx = px(3.0).max(1);
+    let mut bg = vec![0u32; h as usize];
+    for y in 0..h {
+        let c = at(lx, y);
+        let uniform = (lx..lx + px(6.0)).all(|x| x < w && diff(at(x, y), c) <= 6);
+        bg[y as usize] = if uniform {
+            c
+        } else {
+            let mut counts: HashMap<u32, u32> = HashMap::new();
+            for x in (0..w).step_by(3) {
+                *counts.entry(at(x, y)).or_default() += 1;
+            }
+            counts.into_iter().max_by_key(|kv| kv.1).map(|kv| kv.0).unwrap_or(c)
+        };
+    }
+    // Eigenes Fenster (nur bei der Bildschirm-Notlösung im Bild) zählt als frei.
+    let own = if printed { None } else { own.map(|r| (r.left - frame.left, r.top - frame.top, r.right - frame.left, r.bottom - frame.top)) };
+    let free = |x: i32, y: i32| -> bool {
+        if let Some((l, t, r, b)) = own {
+            if x >= l && x < r && y >= t && y < b {
+                return true;
+            }
+        }
+        diff(at(x, y), bg[y as usize]) <= 6
+    };
+    // down[y][x]: wie viele Zeilen ab y nach unten frei sind (bei gleicher Hintergrundfarbe).
+    let mut down = vec![0u16; (w * h) as usize];
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let i = (y * w + x) as usize;
+            if free(x, y) {
+                let same = y + 1 < h && diff(bg[y as usize], bg[y as usize + 1]) <= 6;
+                down[i] = 1 + if same { down[i + w as usize] } else { 0 };
+            }
+        }
+    }
+    let col_ok = |x0: i32, x1: i32, y: i32, need: u16| (x0..x1).all(|x| down[(y * w + x) as usize] >= need);
+
+    let margin = px(14.0);
+    // Rechts bleiben die Fenstertasten (Minimieren usw.) frei, links der Rand.
+    let (lo, hi) = (px(8.0), w - px(150.0));
+    // Bisherigen Platz behalten, solange er (mit Rand) frei bleibt.
+    if let Some(c) = cur {
+        let need = px(46.0 * c.f);
+        if c.y >= 0 && c.y + need <= h && c.x - margin >= 0 && c.x + c.w + margin <= w && col_ok(c.x - margin, c.x + c.w + margin, c.y, need as u16) {
+            return Some(c);
+        }
+    }
+    // Vom größten zum kleinsten Player.
+    for f in [1.0, 0.9, 0.8, 0.72] {
+        let need_h = px(46.0 * f) as u16;
+        let min_w = px(176.0 * f);
+        let max_w = px(want_w.clamp(176.0, 260.0) * f);
+        if need_h as i32 > h {
+            continue;
+        }
+        // Beste freie Strecke: die breiteste; bei Gleichstand die weiter oben.
+        let mut best: Option<(i32, i32, i32)> = None; // (y, x0, x1)
+        for y in 0..=(h - need_h as i32) {
+            let mut x = lo;
+            while x < hi {
+                if down[(y * w + x) as usize] < need_h {
+                    x += 1;
+                    continue;
+                }
+                let s = x;
+                while x < hi && down[(y * w + x) as usize] >= need_h {
+                    x += 1;
+                }
+                let len = x - s;
+                if len >= min_w + 2 * margin && best.map(|b| len > b.2 - b.1).unwrap_or(true) {
+                    best = Some((y, s, x));
+                }
+            }
+        }
+        let Some((y, x0, x1)) = best else { continue };
+        let pw = (x1 - x0 - 2 * margin).min(max_w);
+        // Rechts in der Strecke: weg von wachsenden Tabs, nah an den Fenstertasten.
+        let px0 = x1 - margin - pw;
+        // Senkrecht mittig im freien Bereich dieser Spalten.
+        let mut y_top = y;
+        while y_top > 0 && col_ok(px0, px0 + pw, y_top - 1, need_h) {
+            y_top -= 1;
+        }
+        let mut y_bot = y;
+        while y_bot + 1 + need_h as i32 <= h && col_ok(px0, px0 + pw, y_bot + 1, need_h) {
+            y_bot += 1;
+        }
+        return Some(Slot { x: px0, y: (y_top + y_bot) / 2, w: pw, f });
+    }
+    None
 }
 
 /// Bildschirmausschnitt lesen (BGRA, oben nach unten). Puffer wird wiederverwendet.
