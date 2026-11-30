@@ -87,7 +87,9 @@ fn contains(r: &D2D_RECT_F, x: f32, y: f32) -> bool {
 }
 
 
-fn layout(w: f32, tabs: usize, skip: bool) -> Layout {
+/// `pad`: Rand unter der Tastenreihe (gespiegelt oben: darüber). Oben in der Tableiste knapp,
+/// damit der Player in der niedrigen Leiste größer werden kann.
+fn layout(w: f32, tabs: usize, skip: bool, pad: f32) -> Layout {
     let mut y = 8.0;
     let mut tab_rects = Vec::new();
     if tabs >= 2 {
@@ -162,8 +164,8 @@ fn layout(w: f32, tabs: usize, skip: bool) -> Layout {
         btns.push((Hit::Vol, rf(w - 8.0 - 26.0, row_top + 4.0, w - 8.0, row_top + 30.0)));
     }
     let mini = mini_on.then(|| rf(10.0, row_top + 5.0, 34.0, row_top + 29.0));
-    y += 34.0 + 6.0;
-    Layout { h: y, compact_h: 6.0 + 34.0 + 6.0, tabs: tab_rects, cover, text_x: 58.0, row_y, track, seek, t_left, t_right, mini, btns }
+    y += 34.0 + pad;
+    Layout { h: y, compact_h: 6.0 + 34.0 + pad, tabs: tab_rects, cover, text_x: 58.0, row_y, track, seek, t_left, t_right, mini, btns }
 }
 
 /// Spiegelt das Layout senkrecht: Tastenreihe oben, Rest klappt nach unten auf
@@ -819,7 +821,7 @@ impl Dock {
 
     /// Layout des Players: Tastenreihe unten (oben gespiegelt, wenn der Player oben sitzt).
     fn cur_layout(&self, s: &Settings) -> Layout {
-        let l = layout(self.w_dip, self.tabs_count(s), s.show_skip_buttons);
+        let l = layout(self.w_dip, self.tabs_count(s), s.show_skip_buttons, if self.top { 2.0 } else { 6.0 });
         if self.top { flip(l) } else { l }
     }
 
@@ -1359,7 +1361,7 @@ pub fn preview(g: &Gfx, dir: &str) {
     ];
     for (name, pal, w, snap, hover, edit, sc, ex, vm) in cases {
         let tabs = snap.sources.len();
-        let full = layout(w, tabs, true);
+        let full = layout(w, tabs, true, 6.0);
         let hd = full.compact_h + (full.h - full.compact_h) * ease(ex);
         let lay = full;
         let vol = snap.state.as_ref().and_then(|s| s.volume.map(|v| (v, s.muted)));
