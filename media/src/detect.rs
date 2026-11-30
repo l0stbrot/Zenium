@@ -98,20 +98,38 @@ fn print_top(top: HWND, frame: RECT, w: i32, h: i32, buf: &mut Vec<u32>) -> bool
     }
 }
 
-/// Sucht in den Leisten über der Seite eine freie, einfarbige Fläche für den Player.
+/// Sucht in den Leisten über der Seite eine freie, ruhige Fläche für den Player.
 /// `content_top`: Oberkante der Seite (Bildschirmpixel). `want_w`: gewünschte Breite in DIP.
-/// `own`: eigenes Player-Fenster (Bildschirmpixel), falls es bei der Notlösung mit im Bild ist.
+/// `own`: eigenes Player-Fenster (Bildschirmpixel), falls es bei der Bildschirmaufnahme mit im Bild ist.
 /// `cur`: bisheriger Platz; bleibt er frei, wird er behalten (kein Springen).
+/// Erst Heliums eigenes Bild (PrintWindow), findet das nichts, die Bildschirmaufnahme.
 #[allow(clippy::too_many_arguments)]
 pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f64, own: Option<RECT>, cur: Option<Slot>, buf: &mut Vec<u32>) -> Option<Slot> {
     let px = |dip: f64| (dip * scale).round() as i32;
     let w = (frame.right - frame.left).min(5000);
     let h = (content_top - frame.top).min(px(240.0));
-    if w < px(300.0) || h < px(26.0) {
+    if w < px(300.0) || h < px(24.0) {
         return None;
     }
-    let printed = print_top(top, frame, w, h, buf);
-    if !printed && !capture(frame.left, frame.top, w, h, buf) {
+    if print_top(top, frame, w, h, buf) {
+        if let Some(sl) = find_slot(buf, w, h, scale, want_w, None, cur, false) {
+            return Some(sl);
+        }
+    }
+    if !capture(frame.left, frame.top, w, h, buf) {
+        return None;
+    }
+    let own = own.map(|r| (r.left - frame.left, r.top - frame.top, r.right - frame.left, r.bottom - frame.top));
+    find_slot(buf, w, h, scale, want_w, own, cur, true)
+}
+
+/// Auswertung eines Bildes der oberen Leisten (w x h, BGRA).
+/// `screen`: Bildschirmaufnahme (evtl. mit Glas dahinter): dann zählt auch eine ruhige, leicht
+/// unruhige Fläche (Unschärfe, Rauschen) als frei, nicht nur exakt die Leistenfarbe.
+#[allow(clippy::too_many_arguments)]
+fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(i32, i32, i32, i32)>, cur: Option<Slot>, screen: bool) -> Option<Slot> {
+    let px = |dip: f64| (dip * scale).round() as i32;
+    if buf.len() < (w * h) as usize {
         return None;
     }
     let at = |x: i32, y: i32| buf[(y * w + x) as usize] & 0xFFFFFF;
@@ -122,7 +140,7 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
     let mut bg = vec![0u32; h as usize];
     for y in 0..h {
         let c = at(lx, y);
-        let uniform = (lx..lx + px(6.0)).all(|x| x < w && diff(at(x, y), c) <= 6);
+        let uniform = (lx..lx + px(6.0)).all(|x| x < w && diff(at(x, y), c) <= 8);
         bg[y as usize] = if uniform {
             c
         } else {
@@ -133,15 +151,17 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
             counts.into_iter().max_by_key(|kv| kv.1).map(|kv| kv.0).unwrap_or(c)
         };
     }
-    // Eigenes Fenster (nur bei der Bildschirm-Notlösung im Bild) zählt als frei.
-    let own = if printed { None } else { own.map(|r| (r.left - frame.left, r.top - frame.top, r.right - frame.left, r.bottom - frame.top)) };
+    let inside_own = |x: i32, y: i32| own.map(|(l, t, r, b)| x >= l && x < r && y >= t && y < b).unwrap_or(false);
     let free = |x: i32, y: i32| -> bool {
-        if let Some((l, t, r, b)) = own {
-            if x >= l && x < r && y >= t && y < b {
-                return true;
-            }
+        if inside_own(x, y) {
+            return true;
         }
-        diff(at(x, y), bg[y as usize]) <= 6
+        let c = at(x, y);
+        if diff(c, bg[y as usize]) <= 8 {
+            return true;
+        }
+        // Glas/Unschärfe: keine Kante zu den Nachbarn (Text, Symbole, Ränder haben harte Kanten).
+        screen && x > 0 && y > 0 && diff(c, at(x - 1, y)) <= 12 && diff(c, at(x, y - 1)) <= 12
     };
     // down[y][x]: wie viele Zeilen ab y nach unten frei sind (bei gleicher Hintergrundfarbe).
     let mut down = vec![0u16; (w * h) as usize];
@@ -149,16 +169,16 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
         for x in 0..w {
             let i = (y * w + x) as usize;
             if free(x, y) {
-                let same = y + 1 < h && diff(bg[y as usize], bg[y as usize + 1]) <= 6;
+                let same = y + 1 < h && (screen || diff(bg[y as usize], bg[y as usize + 1]) <= 8);
                 down[i] = 1 + if same { down[i + w as usize] } else { 0 };
             }
         }
     }
     let col_ok = |x0: i32, x1: i32, y: i32, need: u16| (x0..x1).all(|x| down[(y * w + x) as usize] >= need);
 
-    let margin = px(14.0);
+    let margin = px(12.0);
     // Rechts bleiben die Fenstertasten (Minimieren usw.) frei, links der Rand.
-    let (lo, hi) = (px(8.0), w - px(150.0));
+    let (lo, hi) = (px(8.0), w - px(146.0));
     // Bisherigen Platz behalten, solange er (mit Rand) frei bleibt.
     if let Some(c) = cur {
         let need = px(46.0 * c.f);
@@ -166,11 +186,11 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
             return Some(c);
         }
     }
-    // Vom größten zum kleinsten Player.
-    for f in [1.0, 0.9, 0.8, 0.72] {
+    // Vom größten zum kleinsten Player (0.6 = Tastenreihe gut 27 DIP hoch, passt in jede Tableiste).
+    for f in [1.0, 0.9, 0.8, 0.7, 0.6] {
         let need_h = px(46.0 * f) as u16;
-        let min_w = px(176.0 * f);
-        let max_w = px(want_w.clamp(176.0, 260.0) * f);
+        let min_w = px(170.0 * f);
+        let max_w = px(want_w.clamp(170.0, 260.0) * f);
         if need_h as i32 > h {
             continue;
         }
@@ -209,6 +229,61 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
         return Some(Slot { x: px0, y: (y_top + y_bot) / 2, w: pw, f });
     }
     None
+}
+
+/// Nur zur Fehlersuche (`Zenium.exe --diag`): beide Aufnahmen der oberen Leisten als BMP und
+/// was die Suche daraus macht, als Text.
+pub fn diagnose(top: HWND, dir: &std::path::Path) -> String {
+    use std::fmt::Write;
+    let mut log = String::new();
+    let frame = win::frame_bounds(top);
+    let scale = win::dpi_scale(top);
+    let _ = writeln!(log, "frame {:?} scale {scale}", (frame.left, frame.top, frame.right, frame.bottom));
+    let Some(c) = content_rect(top, frame) else {
+        let _ = writeln!(log, "kein Inhaltsfenster gefunden");
+        return log;
+    };
+    let _ = writeln!(log, "content {:?}", (c.left, c.top, c.right, c.bottom));
+    let _ = writeln!(log, "links {} DIP, rechts {} DIP, oben {} DIP", (c.left - frame.left) as f64 / scale, (frame.right - c.right) as f64 / scale, (c.top - frame.top) as f64 / scale);
+    let w = (frame.right - frame.left).min(5000);
+    let h = (c.top - frame.top).min((240.0 * scale) as i32);
+    let _ = writeln!(log, "Streifen {w} x {h}");
+    if w <= 0 || h <= 0 {
+        return log;
+    }
+    let mut buf = Vec::new();
+    let printed = print_top(top, frame, w, h, &mut buf);
+    let _ = writeln!(log, "PrintWindow: {}", if printed { "ok" } else { "leer/fehlgeschlagen" });
+    if !buf.is_empty() {
+        save_bmp(&dir.join("zenium-diag-print.bmp"), &buf, w, h);
+        let _ = writeln!(log, "  Platz: {:?}", find_slot(&buf, w, h, scale, 232.0, None, None, false));
+    }
+    let shot = capture(frame.left, frame.top, w, h, &mut buf);
+    let _ = writeln!(log, "Bildschirm: {}", if shot { "ok" } else { "fehlgeschlagen" });
+    if shot {
+        save_bmp(&dir.join("zenium-diag-screen.bmp"), &buf, w, h);
+        let _ = writeln!(log, "  Platz: {:?}", find_slot(&buf, w, h, scale, 232.0, None, None, true));
+    }
+    log
+}
+
+fn save_bmp(path: &std::path::Path, px: &[u32], w: i32, h: i32) {
+    let size = (w * h * 4) as u32;
+    let mut b = Vec::with_capacity(54 + size as usize);
+    b.extend_from_slice(b"BM");
+    b.extend_from_slice(&(54 + size).to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&54u32.to_le_bytes());
+    b.extend_from_slice(&40u32.to_le_bytes());
+    b.extend_from_slice(&w.to_le_bytes());
+    b.extend_from_slice(&(-h).to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&32u16.to_le_bytes());
+    b.extend_from_slice(&[0u8; 24]);
+    for p in px.iter().take((w * h) as usize) {
+        b.extend_from_slice(&(p | 0xFF00_0000).to_le_bytes());
+    }
+    let _ = std::fs::write(path, b);
 }
 
 /// Bildschirmausschnitt lesen (BGRA, oben nach unten). Puffer wird wiederverwendet.

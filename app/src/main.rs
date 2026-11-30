@@ -393,6 +393,15 @@ unsafe extern "system" fn menu_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
 fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if std::env::args().any(|a| a == "--diag") {
+            // Fehlersuche Media Player: 3 s Zeit, um Helium nach vorne zu holen.
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())).unwrap_or_default();
+            let log = zenium_media::diagnose(&dir);
+            let text = windows::core::HSTRING::from(format!("{log}\nGespeichert in {}", dir.display()));
+            MessageBoxW(None, &text, w!("Zenium Diagnose"), MB_OK);
+            return;
+        }
         let tray_only = std::env::args().any(|a| a == "--tray");
         let _mutex = CreateMutexW(None, true, w!("Local\\Zenium"));
         if GetLastError() == ERROR_ALREADY_EXISTS {

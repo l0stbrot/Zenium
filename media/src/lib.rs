@@ -377,3 +377,20 @@ pub(crate) fn en() -> bool {
 pub(crate) fn t(de: &'static str, en_: &'static str) -> &'static str {
     if en() { en_ } else { de }
 }
+
+/// Fehlersuche für die Platzsuche oben (`Zenium.exe --diag`): legt Bilder und ein Protokoll
+/// in `dir` ab und liefert das Protokoll.
+pub fn diagnose(dir: &std::path::Path) -> String {
+    let s = Settings::load();
+    tracker::set_contains(s.browser_path_contains.clone());
+    tracker::refresh();
+    let t = tracker::target();
+    let log = if t.is_invalid() {
+        "kein Helium-Fenster gefunden\n".to_string()
+    } else {
+        detect::diagnose(t, dir)
+    };
+    let _ = std::fs::write(dir.join("zenium-diag.txt"), &log);
+    tracker::stop();
+    log
+}
