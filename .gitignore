@@ -1,0 +1,15 @@
+# Build output
+/target/
+
+# Built programs and release archives (attach them to a GitHub release instead)
+*.exe
+*.zip
+*.pdb
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store

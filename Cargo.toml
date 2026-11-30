@@ -1,0 +1,18 @@
+# Zenium: ein Programm, zwei getrennte Funktionen.
+#   glass/  = Bibliothek "zenium-glass"  (Milchglas-Tableiste, früher Helium Glass)
+#   media/  = Bibliothek "zenium-media"  (Player in der Tableiste, früher Helium Media Dock)
+#   app/    = Programm "Zenium"          (Infobereich, Tray-Menü, Einstellungsfenster, Autostart)
+# glass und media kennen sich gegenseitig nicht; nur app verbindet sie.
+[workspace]
+resolver = "2"
+members = ["app", "glass", "media"]
+
+[workspace.dependencies.windows]
+version = "0.58"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

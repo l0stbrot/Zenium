@@ -1,0 +1,115 @@
+# Zenium
+
+A small Windows tray app for the [Helium](https://github.com/imputnet/helium) browser.
+Zenium runs **next to your normal Helium installation**. It is not a fork or a patched build of Helium,
+and it does not change any Helium files.
+It adds two features in one lightweight process (about 0.7 MB, Rust, no runtime needed):
+
+- **Glass tab bar:** makes Helium's tab bar see-through with an acrylic (frosted) or clear glass effect.
+- **Media player:** a compact player at the bottom of the tab bar with cover art, play/pause, previous/next,
+  ±10 seconds and volume. It expands when you hover over it.
+
+The interface is available in **English and German** (automatic by Windows language, or set it under
+*General › Language*). Colors follow the Windows light/dark mode and accent color.
+
+> Zenium is an independent hobby project. It is not affiliated with Helium, imput or Zen Browser.
+
+## Requirements
+
+- Windows 10 or 11 (64-bit)
+- Helium browser
+- For the glass effect, Helium must run with the start parameter `--disable-direct-composition`.
+  Zenium can start Helium with it for you, or add it to your Helium shortcuts (both optional, under *General*).
+  In Windhawk mode (see below) the mod adds the parameter itself.
+- Optional: [Windhawk](https://windhawk.net) for the Windhawk glass mode.
+
+## Install
+
+1. Download `Zenium.exe` from the [Releases](../../releases) page and put it in a folder where it can stay (for example `%LOCALAPPDATA%\Programs\Zenium`).
+2. Start it. The settings window opens, and Zenium lives in the notification area (tray) from then on.
+3. Optional: turn on *Start with Windows* under *General*.
+
+Left-click the tray icon to open the settings, right-click it for a quick menu.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+Alt+T | Glass effect on/off |
+| Ctrl+Alt+K | Use the color under the mouse as tab bar color |
+
+## Glass modes: Classic and Windhawk
+
+Under *Glass › Mode* you can choose how the glass effect is applied:
+
+- **Classic** (default): Zenium applies the effect from its own process. Nothing else is needed.
+  Because it works from outside Helium, the glass layer can lag slightly behind when you move the window fast.
+- **Windhawk** (new in 1.1, experimental): the same technique runs inside Helium as a
+  [Windhawk](https://windhawk.net) mod, so the glass moves with the window without delay and no patched
+  shortcut is needed. Click *Copy code* in Zenium, create a new mod in Windhawk, paste the code, compile and
+  enable it, then restart Helium. Zenium keeps controlling the mod's settings. The mod source is in
+  [`windhawk/zenium-glass.wh.cpp`](windhawk/zenium-glass.wh.cpp).
+
+Both modes use the same color-key method, so they have the same limits (see below).
+
+## How it works (short)
+
+- **Glass:** Helium's tab bar color is made transparent with a color key, and a blurred glass layer is placed
+  directly behind the Helium window. Mouse clicks on the see-through parts are passed back to Helium.
+  Content that has exactly the tab bar color also becomes see-through. That is a limit of the method.
+- **Media player:** reads what is playing from the Windows media controls (the same source as the Windows
+  volume flyout), so it also works with Spotify and other apps. The volume control changes the app's volume
+  in the Windows volume mixer. For Helium that means all of Helium, not a single tab.
+
+## Known limits
+
+- **Windows only.** Zenium uses Win32 and DWM APIs; there is no macOS or Linux version.
+- **Color key:** anything inside Helium (also page content) that has *exactly* the tab bar color becomes
+  see-through. Pick a tab bar color that rarely appears on web pages.
+- **Edge fringes:** Chromium smooths the edges of text, icons and rounded tabs by mixing them with the tab
+  bar color. A color key is all-or-nothing per pixel, so these mixed pixels stay visible as thin fringes,
+  especially when the glass color is very different from the tab bar color. A tab bar color close to the
+  glass color (for example with a Chrome theme) and a higher tint make them less visible.
+- Real Mica/Acrylic directly on Helium (without a color key) is not possible from outside, because Chromium
+  paints its window fully opaque.
+- No glass in fullscreen (video, F11).
+- The media player volume changes all of Helium in the Windows mixer, not a single tab.
+
+## Privacy
+
+Zenium has no network access and collects nothing. It only writes:
+
+- `%APPDATA%\Zenium\` (`glass.ini`, `media.json`, `app.ini`, and `audio.log` if no mixer session was found)
+- the autostart entry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Zenium` (only if you turn it on)
+- Helium shortcuts, only if you turn on *Adjust shortcuts* (turning it off restores them)
+
+## Uninstall
+
+1. Turn off *Adjust shortcuts* and *Start with Windows* under *General* (if you used them).
+2. Quit Zenium (tray menu › *Quit Zenium*). Helium is restored right away.
+3. Delete `Zenium.exe` and the folder `%APPDATA%\Zenium`.
+
+## Build from source
+
+Rust with the `x86_64-pc-windows-gnu` target and MinGW-w64 (`x86_64-w64-mingw32-windres` for the icon and
+version resource):
+
+```
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu
+```
+
+The target is also set in `.cargo/config.toml`, so a plain `cargo build --release` works too.
+The result is `target/x86_64-pc-windows-gnu/release/Zenium.exe`. On Linux, install `gcc-mingw-w64-x86-64`.
+On Windows, use MSYS2/mingw-w64.
+
+Project layout: `glass/` (glass effect library), `media/` (media player library), `app/` (tray app and
+settings window). The two libraries are independent of each other.
+`windhawk/` holds the Windhawk mod; it is embedded into `Zenium.exe` at build time.
+
+## License
+
+Zenium is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+You may use, change and share it for any **noncommercial** purpose, as long as you keep the license and the
+`Required Notice:` line. Commercial use is not allowed.
+Note: because of the noncommercial clause, this is *source-available*, not "open source" in the OSI sense.
