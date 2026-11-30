@@ -230,32 +230,39 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
         }
     }
     let (y_lo, y_hi) = (y, y + ext);
-    let full = px(46.0);
+    // cy: Mitte der Zeile. half: wie weit die Tastenreihe (34 DIP * f) nach oben/unten darf, ohne
+    // Inhalte der Nachbarleisten zu berühren. Der Kartenrand (je 6 DIP * f) darf darüber hinausragen,
+    // solange er in der freien Fläche bleibt (room_up/room_down).
     let (cy, half) = match bands.iter().position(|b| (b.0 + b.1) / 2 >= y_lo && (b.0 + b.1) / 2 < y_hi) {
         Some(i) => {
             let cy = (bands[i].0 + bands[i].1) / 2;
             let mut half = (cy - y_lo).min(y_hi - cy);
             if let Some(n) = bands.get(i + 1) {
-                half = half.min(n.0 - cy - px(2.0));
+                half = half.min(n.0 - cy - 1);
             }
             if i > 0 {
-                half = half.min(cy - bands[i - 1].1 - px(2.0));
+                half = half.min(cy - bands[i - 1].1 - 1);
             }
             (cy, half)
         }
         None => {
-            let hgt = ext.min(full);
-            (y_lo + hgt / 2, hgt / 2)
+            let hgt = ext.min(px(46.0));
+            (y_lo + hgt / 2, hgt * 34 / 46 / 2)
         }
     };
-    // Größe: so groß, wie Höhe und Breite erlauben (in 5-%-Schritten, ruhiger beim Größerziehen).
-    let f_h = (2 * half) as f64 / (46.0 * scale);
+    let room_up = cy; // Karte darf bis an die Fensteroberkante
+    let room_down = y_hi - cy;
+    // Größe: Tastenreihe so hoch wie die Leiste erlaubt, Karte bleibt in der freien Fläche,
+    // Breite reicht für die Tasten (in 5-%-Schritten, ruhiger beim Größerziehen).
+    let f_h = (2 * half) as f64 / (34.0 * scale);
+    let f_card = (2 * room_up.min(room_down)) as f64 / (46.0 * scale);
     let f_w = room as f64 / (170.0 * scale);
-    let f = ((f_h.min(f_w).min(1.0) * 20.0).floor() / 20.0).max(F_MIN);
+    let f = ((f_h.min(f_card).min(f_w).min(1.0) * 20.0).floor() / 20.0).max(F_MIN);
     let need = px(46.0 * f);
-    let pw = room.min(px(want_w.clamp(170.0, 260.0) * f));
+    // Breite: wie in der Seitenleiste (Einstellung, mind. 260 DIP), aber nicht über den Platz hinaus.
+    let pw = room.min(px(want_w.max(260.0).min(320.0) * f.max(0.85)));
     let px0 = x1 - margin - pw;
-    let yy = (cy - need / 2).clamp(y_lo, (y_hi - need).max(y_lo));
+    let yy = (cy - need / 2).clamp(0, (h - need).max(0));
     Some(Slot { xr: w - (px0 + pw), y: yy, w: pw, f })
 }
 
