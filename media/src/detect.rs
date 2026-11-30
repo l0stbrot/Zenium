@@ -156,7 +156,7 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
     // Eigenes Fenster (nur in der Bildschirmaufnahme sichtbar) zählt als frei, sonst wiche der
     // Player vor sich selbst aus.
     let inside_own = |x: i32, y: i32| own.map(|(l, t, r, b)| x >= l && x < r && y >= t && y < b).unwrap_or(false);
-    let (tol, edge) = if screen { (30, 28) } else { (8, i32::MAX) };
+    let (tol, edge) = if screen { (50, 28) } else { (8, i32::MAX) };
     let free = |x: i32, y: i32| {
         if inside_own(x, y) {
             return true;
@@ -180,7 +180,28 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
     // Gesucht wird nur, wie groß er dort sein darf: die ganze Fläche (Breite nat_w * f, Höhe
     // 42 DIP * f) muss frei sein. Kleiner als F_MIN: ausblenden.
     let nat_w = nat_width(want_w);
-    let x1 = w - px(RIGHT_DIP);
+    // Rechter Anker: links neben dem, was rechts oben in der obersten Leiste steht. Bei Klassisch
+    // sind das nur die Fenstertasten, bei Dynamisch/Kompakt zusätzlich die Erweiterungen und das
+    // Menü. Von den Fenstertasten aus nach links gehen, bis eine Lücke von mind. 40 DIP kommt.
+    let (band0, band1) = (px(TOP_DIP).min(h - 1), px(TOP_DIP + 24.0).min(h));
+    // Mind. 3 belegte Zeilen: Symbole sind hoch, eine durchgehende Rahmenlinie zählt nicht.
+    let col_busy = |x: i32| (band0..band1).filter(|&y| !free(x, y)).count() >= 3;
+    let start = w - px(CAPTION_DIP);
+    let gap_need = px(40.0);
+    let mut x = start;
+    let mut gap = 0;
+    while x > px(8.0) && gap < gap_need {
+        x -= 1;
+        if col_busy(x) {
+            gap = 0;
+        } else {
+            gap += 1;
+        }
+    }
+    if gap < gap_need {
+        return None;
+    }
+    let x1 = x + gap - px(RIGHT_GAP_DIP);
     if x1 <= px(68.0) {
         return None;
     }
@@ -204,11 +225,12 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
     Some(Slot { xr: w - x1, y: y0, w: pw, f })
 }
 
-/// Kleinste/größte Skalierung oben, Abstand vom rechten Rand (Fenstertasten 138 DIP + Luft)
+/// Kleinste/größte Skalierung oben, Breite der Fenstertasten, Abstand zum Nachbarn rechts
 /// und vom oberen Rand, in DIP.
 pub const F_MIN: f64 = 0.6;
 pub const F_MAX: f64 = 1.6;
-pub const RIGHT_DIP: f64 = 150.0;
+pub const CAPTION_DIP: f64 = 138.0;
+pub const RIGHT_GAP_DIP: f64 = 12.0;
 pub const TOP_DIP: f64 = 4.0;
 
 /// Natürliche Breite des Players oben (bei f = 1) in DIP.
