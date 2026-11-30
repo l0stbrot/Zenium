@@ -51,10 +51,12 @@ pub fn content_rect(top: HWND, frame: RECT) -> Option<RECT> {
 }
 
 /// Freier Platz in den Leisten über der Seite (Tab- und Symbolleiste), relativ zur oberen linken
-/// Fensterecke in physischen Pixeln. `f`: Verkleinerung des Players (1.0 = normal).
+/// Fensterecke bzw. vom rechten Rand in physischen Pixeln. `f`: Verkleinerung des Players (1.0 = normal).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Slot {
-    pub x: i32,
+    /// Abstand des rechten Player-Rands vom rechten Fensterrand (Platz hängt an den Fenstertasten,
+    /// läuft beim Größerziehen also mit).
+    pub xr: i32,
     pub y: i32,
     pub w: i32,
     pub f: f64,
@@ -101,10 +103,9 @@ fn print_top(top: HWND, frame: RECT, w: i32, h: i32, buf: &mut Vec<u32>) -> bool
 /// Sucht in den Leisten über der Seite eine freie, ruhige Fläche für den Player.
 /// `content_top`: Oberkante der Seite (Bildschirmpixel). `want_w`: gewünschte Breite in DIP.
 /// `own`: eigenes Player-Fenster (Bildschirmpixel), falls es bei der Bildschirmaufnahme mit im Bild ist.
-/// `cur`: bisheriger Platz; bleibt er frei, wird er behalten (kein Springen).
 /// Erst Heliums eigenes Bild (PrintWindow), findet das nichts, die Bildschirmaufnahme.
 #[allow(clippy::too_many_arguments)]
-pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f64, own: Option<RECT>, cur: Option<Slot>, buf: &mut Vec<u32>) -> Option<Slot> {
+pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f64, own: Option<RECT>, buf: &mut Vec<u32>) -> Option<Slot> {
     let px = |dip: f64| (dip * scale).round() as i32;
     let w = (frame.right - frame.left).min(5000);
     let h = (content_top - frame.top).min(px(240.0));
@@ -112,7 +113,7 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
         return None;
     }
     if print_top(top, frame, w, h, buf) {
-        if let Some(sl) = find_slot(buf, w, h, scale, want_w, None, cur, false) {
+        if let Some(sl) = find_slot(buf, w, h, scale, want_w, None, false) {
             return Some(sl);
         }
     }
@@ -120,14 +121,15 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
         return None;
     }
     let own = own.map(|r| (r.left - frame.left, r.top - frame.top, r.right - frame.left, r.bottom - frame.top));
-    find_slot(buf, w, h, scale, want_w, own, cur, true)
+    find_slot(buf, w, h, scale, want_w, own, true)
 }
 
 /// Auswertung eines Bildes der oberen Leisten (w x h, BGRA).
-/// `screen`: Bildschirmaufnahme (evtl. mit Glas dahinter): dann zählt auch eine ruhige, leicht
-/// unruhige Fläche (Unschärfe, Rauschen) als frei, nicht nur exakt die Leistenfarbe.
-#[allow(clippy::too_many_arguments)]
-fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(i32, i32, i32, i32)>, cur: Option<Slot>, screen: bool) -> Option<Slot> {
+/// Frei = die Leistenfarbe der Zeile. `screen`: Bildschirmaufnahme, dort liegt evtl. Glas (Unschärfe,
+/// Rauschen) unter der Leiste: dann reicht eine ähnliche Farbe ohne harte Kante zu den Nachbarn. Gewählt wird die oberste Leiste mit genug Platz
+/// (bei Klassisch/Kompakt die Tableiste), darin ganz rechts vor den Fenstertasten. So ist das
+/// Ergebnis bei gleichem Fenster immer gleich und hängt nicht vom vorherigen Platz ab.
+fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(i32, i32, i32, i32)>, screen: bool) -> Option<Slot> {
     let px = |dip: f64| (dip * scale).round() as i32;
     if buf.len() < (w * h) as usize {
         return None;
@@ -140,7 +142,7 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
     let mut bg = vec![0u32; h as usize];
     for y in 0..h {
         let c = at(lx, y);
-        let uniform = (lx..lx + px(6.0)).all(|x| x < w && diff(at(x, y), c) <= 8);
+        let uniform = (lx..lx + px(6.0)).all(|x| x < w && diff(at(x, y), c) <= if screen { 16 } else { 8 });
         bg[y as usize] = if uniform {
             c
         } else {
@@ -151,17 +153,16 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
             counts.into_iter().max_by_key(|kv| kv.1).map(|kv| kv.0).unwrap_or(c)
         };
     }
+    // Eigenes Fenster (nur in der Bildschirmaufnahme sichtbar) zählt als frei, sonst wiche der
+    // Player vor sich selbst aus.
     let inside_own = |x: i32, y: i32| own.map(|(l, t, r, b)| x >= l && x < r && y >= t && y < b).unwrap_or(false);
-    let free = |x: i32, y: i32| -> bool {
+    let (tol, edge) = if screen { (30, 28) } else { (8, i32::MAX) };
+    let free = |x: i32, y: i32| {
         if inside_own(x, y) {
             return true;
         }
         let c = at(x, y);
-        if diff(c, bg[y as usize]) <= 8 {
-            return true;
-        }
-        // Glas/Unschärfe: keine Kante zu den Nachbarn (Text, Symbole, Ränder haben harte Kanten).
-        screen && x > 0 && y > 0 && diff(c, at(x - 1, y)) <= 12 && diff(c, at(x, y - 1)) <= 12
+        diff(c, bg[y as usize]) <= tol && (!screen || x == 0 || y == 0 || (diff(c, at(x - 1, y)) <= edge && diff(c, at(x, y - 1)) <= edge))
     };
     // down[y][x]: wie viele Zeilen ab y nach unten frei sind (bei gleicher Hintergrundfarbe).
     let mut down = vec![0u16; (w * h) as usize];
@@ -169,66 +170,93 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
         for x in 0..w {
             let i = (y * w + x) as usize;
             if free(x, y) {
-                let same = y + 1 < h && (screen || diff(bg[y as usize], bg[y as usize + 1]) <= 8);
+                let same = y + 1 < h && diff(bg[y as usize], bg[y as usize + 1]) <= tol;
                 down[i] = 1 + if same { down[i + w as usize] } else { 0 };
             }
         }
     }
-    let col_ok = |x0: i32, x1: i32, y: i32, need: u16| (x0..x1).all(|x| down[(y * w + x) as usize] >= need);
 
+    const F_MIN: f64 = 0.6; // Tastenreihe gut 27 DIP hoch, passt in jede Tableiste
     let margin = px(12.0);
-    // Rechts bleiben die Fenstertasten (Minimieren usw.) frei, links der Rand.
-    let (lo, hi) = (px(8.0), w - px(146.0));
-    // Bisherigen Platz behalten, solange er (mit Rand) frei bleibt.
-    if let Some(c) = cur {
-        let need = px(46.0 * c.f);
-        if c.y >= 0 && c.y + need <= h && c.x - margin >= 0 && c.x + c.w + margin <= w && col_ok(c.x - margin, c.x + c.w + margin, c.y, need as u16) {
-            return Some(c);
-        }
-    }
-    // Vom größten zum kleinsten Player (0.6 = Tastenreihe gut 27 DIP hoch, passt in jede Tableiste).
-    for f in [1.0, 0.9, 0.8, 0.7, 0.6] {
-        let need_h = px(46.0 * f) as u16;
-        let min_w = px(170.0 * f);
-        let max_w = px(want_w.clamp(170.0, 260.0) * f);
-        if need_h as i32 > h {
-            continue;
-        }
-        // Beste freie Strecke: die breiteste; bei Gleichstand die weiter oben.
-        let mut best: Option<(i32, i32, i32)> = None; // (y, x0, x1)
-        for y in 0..=(h - need_h as i32) {
-            let mut x = lo;
-            while x < hi {
-                if down[(y * w + x) as usize] < need_h {
-                    x += 1;
-                    continue;
-                }
-                let s = x;
-                while x < hi && down[(y * w + x) as usize] >= need_h {
-                    x += 1;
-                }
-                let len = x - s;
-                if len >= min_w + 2 * margin && best.map(|b| len > b.2 - b.1).unwrap_or(true) {
-                    best = Some((y, s, x));
-                }
+    let (lo, hi) = (px(8.0), w - px(146.0)); // rechts bleiben die Fenstertasten frei
+    let need0 = px(46.0 * F_MIN).max(1) as u16;
+    let min_run = px(170.0 * F_MIN) + 2 * margin;
+
+    // Oberste Zeile, in der eine ausreichend lange freie Strecke beginnt; dort die breiteste.
+    let mut found: Option<(i32, i32, i32)> = None; // (y, x0, x1)
+    for y in 0..=(h - need0 as i32) {
+        let mut x = lo;
+        while x < hi {
+            if down[(y * w + x) as usize] < need0 {
+                x += 1;
+                continue;
+            }
+            let s = x;
+            while x < hi && down[(y * w + x) as usize] >= need0 {
+                x += 1;
+            }
+            if x - s >= min_run && found.map(|b| x - s > b.2 - b.1).unwrap_or(true) {
+                found = Some((y, s, x));
             }
         }
-        let Some((y, x0, x1)) = best else { continue };
-        let pw = (x1 - x0 - 2 * margin).min(max_w);
-        // Rechts in der Strecke: weg von wachsenden Tabs, nah an den Fenstertasten.
-        let px0 = x1 - margin - pw;
-        // Senkrecht mittig im freien Bereich dieser Spalten.
-        let mut y_top = y;
-        while y_top > 0 && col_ok(px0, px0 + pw, y_top - 1, need_h) {
-            y_top -= 1;
+        if found.is_some() {
+            break;
         }
-        let mut y_bot = y;
-        while y_bot + 1 + need_h as i32 <= h && col_ok(px0, px0 + pw, y_bot + 1, need_h) {
-            y_bot += 1;
-        }
-        return Some(Slot { x: px0, y: (y_top + y_bot) / 2, w: pw, f });
     }
-    None
+    let (y, x0, x1) = found?;
+    let room = x1 - x0 - 2 * margin;
+    // Wie weit reicht die freie Fläche dort nach unten? Gemessen über die rechte Player-Breite.
+    let probe = room.min(px(want_w.clamp(170.0, 260.0)));
+    let ext = (x1 - margin - probe..x1 - margin).map(|x| down[(y * w + x) as usize]).min().unwrap_or(0) as i32;
+
+    // Zeilen mit Inhalt (Tabs, Symbole, Adressleiste) bilden Bänder. Liegt Glas unter allen Leisten
+    // oder haben Tab- und Symbolleiste dieselbe Farbe, ist die freie Fläche über mehrere Leisten hoch:
+    // dann richtet sich der Player an der Leiste aus, deren Inhalt in dieser Höhe liegt.
+    let busy: Vec<bool> = (0..h).map(|yy| (lo..hi).any(|x| !free(x, yy))).collect();
+    let mut bands: Vec<(i32, i32)> = Vec::new();
+    let mut yy = 0;
+    while yy < h {
+        if !busy[yy as usize] {
+            yy += 1;
+            continue;
+        }
+        // Schon eine einzige ganz freie Zeile trennt zwei Leisten.
+        let s0 = yy;
+        while yy < h && busy[yy as usize] {
+            yy += 1;
+        }
+        if yy - s0 >= px(6.0) {
+            bands.push((s0, yy)); // Linien und Ränder (dünn) zählen nicht
+        }
+    }
+    let (y_lo, y_hi) = (y, y + ext);
+    let full = px(46.0);
+    let (cy, half) = match bands.iter().position(|b| (b.0 + b.1) / 2 >= y_lo && (b.0 + b.1) / 2 < y_hi) {
+        Some(i) => {
+            let cy = (bands[i].0 + bands[i].1) / 2;
+            let mut half = (cy - y_lo).min(y_hi - cy);
+            if let Some(n) = bands.get(i + 1) {
+                half = half.min(n.0 - cy - px(2.0));
+            }
+            if i > 0 {
+                half = half.min(cy - bands[i - 1].1 - px(2.0));
+            }
+            (cy, half)
+        }
+        None => {
+            let hgt = ext.min(full);
+            (y_lo + hgt / 2, hgt / 2)
+        }
+    };
+    // Größe: so groß, wie Höhe und Breite erlauben (in 5-%-Schritten, ruhiger beim Größerziehen).
+    let f_h = (2 * half) as f64 / (46.0 * scale);
+    let f_w = room as f64 / (170.0 * scale);
+    let f = ((f_h.min(f_w).min(1.0) * 20.0).floor() / 20.0).max(F_MIN);
+    let need = px(46.0 * f);
+    let pw = room.min(px(want_w.clamp(170.0, 260.0) * f));
+    let px0 = x1 - margin - pw;
+    let yy = (cy - need / 2).clamp(y_lo, (y_hi - need).max(y_lo));
+    Some(Slot { xr: w - (px0 + pw), y: yy, w: pw, f })
 }
 
 /// Nur zur Fehlersuche (`Zenium.exe --diag`): beide Aufnahmen der oberen Leisten als BMP und
@@ -256,13 +284,13 @@ pub fn diagnose(top: HWND, dir: &std::path::Path) -> String {
     let _ = writeln!(log, "PrintWindow: {}", if printed { "ok" } else { "leer/fehlgeschlagen" });
     if !buf.is_empty() {
         save_bmp(&dir.join("zenium-diag-print.bmp"), &buf, w, h);
-        let _ = writeln!(log, "  Platz: {:?}", find_slot(&buf, w, h, scale, 232.0, None, None, false));
+        let _ = writeln!(log, "  Platz: {:?}", find_slot(&buf, w, h, scale, 232.0, None, false));
     }
     let shot = capture(frame.left, frame.top, w, h, &mut buf);
     let _ = writeln!(log, "Bildschirm: {}", if shot { "ok" } else { "fehlgeschlagen" });
     if shot {
         save_bmp(&dir.join("zenium-diag-screen.bmp"), &buf, w, h);
-        let _ = writeln!(log, "  Platz: {:?}", find_slot(&buf, w, h, scale, 232.0, None, None, true));
+        let _ = writeln!(log, "  Platz: {:?}", find_slot(&buf, w, h, scale, 232.0, None, true));
     }
     log
 }

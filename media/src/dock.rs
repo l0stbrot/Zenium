@@ -438,7 +438,7 @@ impl Dock {
         // Für die Kantenerkennung immer die volle Höhe, damit sie nicht mit dem Aufklappen springt.
         self.last_h_px = (lay.h as f64 * scale).round() as i32;
         let (mut x, mut y) = match slot {
-            Some(sl) => (r.left + sl.x, r.top + sl.y),
+            Some(sl) => (r.left + (r.right - r.left).min(5000) - sl.xr - sl.w, r.top + sl.y),
             None if s.auto_width && self.side == Side::Right => {
                 (r.right - (s.offset_left * scale).round() as i32 - w, r.bottom - (s.offset_bottom * scale).round() as i32 - h)
             }
@@ -630,7 +630,7 @@ impl Dock {
         let r = win::frame_bounds(t);
         let own = self.shown.then_some(self.last_rect);
         let mut buf = std::mem::take(&mut self.pixbuf);
-        let slot = detect::top_slot(t, r, r.top + self.content_top, win::dpi_scale(t), s.width, own, self.slot, &mut buf);
+        let slot = detect::top_slot(t, r, r.top + self.content_top, win::dpi_scale(t), s.width, own, &mut buf);
         self.pixbuf = buf;
         self.top_scan_at = Some(Instant::now());
         self.top_dirty = false;
