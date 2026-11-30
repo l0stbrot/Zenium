@@ -177,6 +177,7 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
     }
 
     const F_MIN: f64 = 0.6; // Tastenreihe gut 27 DIP hoch, passt in jede Tableiste
+    const F_MAX: f64 = 1.6;
     let margin = px(12.0);
     let (lo, hi) = (px(8.0), w - px(146.0)); // rechts bleiben die Fenstertasten frei
     let need0 = px(46.0 * F_MIN).max(1) as u16;
@@ -205,51 +206,21 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
     }
     let (y, x0, x1) = found?;
     let room = x1 - x0 - 2 * margin;
-    // Wie weit reicht die freie Fläche dort nach unten? Gemessen über die rechte Player-Breite.
-    let probe = room.min(px(want_w.clamp(170.0, 260.0)));
-    let ext = (x1 - margin - probe..x1 - margin).map(|x| down[(y * w + x) as usize]).min().unwrap_or(0) as i32;
-
-    // Zeilen mit Inhalt (Tabs, Symbole, Adressleiste) bilden Bänder. Liegt Glas unter allen Leisten
-    // oder haben Tab- und Symbolleiste dieselbe Farbe, ist die freie Fläche über mehrere Leisten hoch:
-    // dann richtet sich der Player an der Leiste aus, deren Inhalt in dieser Höhe liegt.
-    let busy: Vec<bool> = (0..h).map(|yy| (lo..hi).any(|x| !free(x, yy))).collect();
-    let mut bands: Vec<(i32, i32)> = Vec::new();
-    let mut yy = 0;
-    while yy < h {
-        if !busy[yy as usize] {
-            yy += 1;
-            continue;
-        }
-        // Schon eine einzige ganz freie Zeile trennt zwei Leisten.
-        let s0 = yy;
-        while yy < h && busy[yy as usize] {
-            yy += 1;
-        }
-        if yy - s0 >= px(6.0) {
-            bands.push((s0, yy)); // Linien und Ränder (dünn) zählen nicht
-        }
-    }
-    let (y_lo, y_hi) = (y, y + ext);
-    // cy: Mitte der Leiste, an der sich der Player ausrichtet (Inhaltsband, bei Klassisch die Tabzeile).
-    let cy = match bands.iter().find(|b| (b.0 + b.1) / 2 >= y_lo && (b.0 + b.1) / 2 < y_hi) {
-        Some(b) => (b.0 + b.1) / 2,
-        None => y_lo + ext.min(px(46.0)) / 2,
-    };
     // Der ganze Player wird gleichmäßig skaliert (f), so groß wie die freie Fläche in seinen Spalten
-    // erlaubt: über der Tastenmitte 19 DIP (17 + 2 Rand), darunter 23 DIP (17 + 6), bei voller Größe.
-    // Ist unter der Tabzeile Platz (z. B. rechts in der Symbolleiste), darf er dorthin hineinragen.
-    let up = cy;
-    let down_room = y_hi - cy;
-    let f_up = up as f64 / (19.0 * scale);
-    let f_down = down_room as f64 / (23.0 * scale);
-    let nat_w = want_w.clamp(200.0, 260.0);
-    let f_w = room as f64 / (nat_w * scale);
-    let f = ((f_up.min(f_down).min(f_w).min(1.0) * 20.0).floor() / 20.0).max(F_MIN);
+    // erlaubt (Karte eingeklappt 42 DIP * f hoch), auch über 100 %. Er sitzt oben am Anfang der freien
+    // Fläche und darf über die Tabzeile hinaus nach unten reichen, wenn dort frei ist.
     // Breite passend zur Größe: das Layout hat immer seine natürliche Breite, nichts wird auseinandergezogen.
-    let pw = room.min(px(nat_w * f));
+    let nat_w = want_w.clamp(200.0, 260.0);
+    let ext_at = |pw: i32| (x1 - margin - pw..x1 - margin).map(|x| down[(y * w + x) as usize]).min().unwrap_or(0) as i32;
+    let mut f = F_MAX;
+    let mut pw = room.min(px(nat_w * f));
+    while f > F_MIN && (px(42.0 * f) > ext_at(pw) || px(nat_w * f) > room) {
+        f = ((f - 0.05) * 100.0).round() / 100.0;
+        pw = room.min(px(nat_w * f));
+    }
+    let f = f.max(F_MIN);
     let px0 = x1 - margin - pw;
-    let need = px(42.0 * f);
-    let yy = (cy - px(19.0 * f)).clamp(0, (h - need).max(0));
+    let yy = y;
     Some(Slot { xr: w - (px0 + pw), y: yy, w: pw, f })
 }
 
