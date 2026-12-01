@@ -410,8 +410,11 @@ impl Dock {
             self.layout_works = self.detect_layout(s, t);
         }
         let top_mode = s.auto_width && self.side == Side::Top;
-        // Oben ohne freien Platz: ausblenden (im Anpassen-Modus unten links wie von Hand).
-        let collapsed_hidden = s.auto_width && !self.edit && if top_mode { self.slot.is_none() } else { self.collapsed };
+        // Tabs oben: Tabs und Knöpfe im Hintergrund über die Bedienungshilfe lesen lassen.
+        crate::tabs::request((visible && s.enabled && top_mode).then_some((t, self.content_top)));
+        // Oben ohne freien Platz: unten links zeigen (abschaltbar, dann ausblenden). Im
+        // Anpassen-Modus immer unten links wie von Hand.
+        let collapsed_hidden = s.auto_width && !self.edit && if top_mode { self.slot.is_none() && !s.top_fallback } else { self.collapsed };
         let wanted = s.enabled && visible && !collapsed_hidden && (self.edit || !s.hide_when_no_media || self.snap.state.is_some());
 
         if !wanted {
@@ -442,7 +445,7 @@ impl Dock {
         let w_dip = match slot {
             Some(_) => detect::nat_width(s.width),
             None => {
-                let base = if s.auto_width { self.auto_width.unwrap_or(s.width) } else { s.width };
+                let base = if s.auto_width && self.side != Side::Top { self.auto_width.unwrap_or(s.width) } else { s.width };
                 base.min((r.right - r.left) as f64 / scale - s.offset_left - 4.0).max(120.0)
             }
         };
@@ -712,7 +715,8 @@ impl Dock {
             verdict = if resized { "übernommen (Größe)" } else { "übernommen (neu)" };
             self.top_hits = 3;
         }
-        crate::log(&format!("scan {:?}: {:?} -> {verdict} (aktuell {:?})", self.top_source, slot, cur));
+        let tabs = if self.top_source == detect::Source::Uia { crate::tabs::latest(t, r).map(|f| format!(" {} Tabs", f.tabs)).unwrap_or_default() } else { String::new() };
+        crate::log(&format!("scan {:?}{tabs}: {:?} -> {verdict} (aktuell {:?})", self.top_source, slot, cur));
         if self.top_hits < 3 || verdict == "gleich" {
             return false;
         }

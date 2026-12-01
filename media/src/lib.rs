@@ -10,6 +10,7 @@ mod dock;
 mod media;
 pub mod render;
 pub mod settings;
+mod tabs;
 mod tracker;
 mod win;
 

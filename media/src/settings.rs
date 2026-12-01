@@ -24,6 +24,8 @@ pub struct Settings {
     pub hide_when_no_media: bool,
     /// Wie in Zen: nur die Tastenleiste, Titel/Fortschritt/Tabs klappen bei Mausberührung auf.
     pub compact: bool,
+    /// Tabs oben und dort kein Platz: Player unten links zeigen statt ausblenden.
+    pub top_fallback: bool,
     pub match_bar_color: bool,
     /// Feste Farbe wie "#1F2127", wenn MatchBarColor aus ist.
     pub fallback_bar_color: String,
@@ -43,6 +45,7 @@ impl Default for Settings {
             multi_source: true,
             hide_when_no_media: true,
             compact: true,
+            top_fallback: true,
             match_bar_color: true,
             fallback_bar_color: String::new(),
         }

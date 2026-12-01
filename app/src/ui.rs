@@ -66,6 +66,7 @@ const W_M_WIDTH: u32 = 34;
 const W_M_EDIT: u32 = 35;
 const W_M_MULTI: u32 = 36;
 const W_M_COMPACT: u32 = 37;
+const W_M_FALLBACK: u32 = 38;
 const W_M_SOURCE: u32 = 1000; // + Index in der Quellenliste
 
 const W_A_AUTOSTART: u32 = 50;
@@ -717,6 +718,9 @@ fn page_media(p: &mut Painter, v: &zenium_media::View) -> f32 {
     let r = p.card(y, ROW, Some(I_WIDTH), t("Lage und Breite automatisch", "Automatic position and width"), &wdesc, CW - 200.0);
     p.toggle(W_M_WIDTH, r, s.auto_width);
     y += ROW + GAP;
+    let r = p.card(y, ROW, Some(I_MOVE), t("Ohne Platz oben unten links zeigen", "Bottom left when there's no room on top"), t("Bei Tabs oben und voller Leiste, sonst ausblenden", "With tabs on top and a full bar, otherwise hide"), CW - 200.0);
+    p.toggle(W_M_FALLBACK, r, s.top_fallback);
+    y += ROW + GAP;
     let r = p.card(y, ROW, Some(I_MOVE), t("Position und Breite", "Position and width"), t("Player in Helium ziehen, rechter Rand ändert die Breite", "Drag the player inside Helium, the right edge changes the width"), CW - 200.0);
     if v.editing {
         p.card_button(W_M_EDIT, r, t("Fertig", "Done"), Some(I_CHECK), true);
@@ -975,6 +979,7 @@ fn click(id: u32) {
         W_M_COLOR => zenium_media::update(|s| s.match_bar_color = !s.match_bar_color),
         W_M_WIDTH => zenium_media::update(|s| s.auto_width = !s.auto_width),
         W_M_MULTI => zenium_media::update(|s| s.multi_source = !s.multi_source),
+        W_M_FALLBACK => zenium_media::update(|s| s.top_fallback = !s.top_fallback),
         W_M_EDIT => {
             if zenium_media::toggle_edit() {
                 notice(t("Player in Helium ziehen. Rechter Rand ändert die Breite, dann „Fertig“.", "Drag the player inside Helium. The right edge changes the width, then click “Done”."));

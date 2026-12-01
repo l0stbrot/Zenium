@@ -115,6 +115,20 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
     // Einmal entschieden, bleibt die Quelle fest: ein Wechsel zwischen Heliums eigenem Bild und der
     // Bildschirmaufnahme (andere Farben, Glas nur in der Aufnahme) ließe den Player springen.
     // Schlägt die gewählte Quelle einmal fehl, gilt die Messung als ausgefallen (nichts ändern).
+    // Bevorzugt: Tabs und Knöpfe aus der Bedienungshilfe. Hat das einmal geklappt, bleibt es dabei;
+    // ein fehlendes oder veraltetes Ergebnis (Fenster gerade verändert) heißt dann nur: abwarten.
+    if matches!(*source, Source::Unknown | Source::Uia) {
+        let state = crate::tabs::state();
+        if *source == Source::Uia || state != crate::tabs::State::Unavailable {
+            return match crate::tabs::latest(top, frame) {
+                Some(f) => {
+                    *source = Source::Uia;
+                    Measure::Done(slot_from_rects(&f.rects, w, h, scale, want_w))
+                }
+                None => Measure::Failed,
+            };
+        }
+    }
     if *source != Source::Screen {
         if print_top(top, frame, w, h, buf) {
             *source = Source::Print;
@@ -136,6 +150,8 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Source {
     Unknown,
+    /// Tabs und Knöpfe aus der Bedienungshilfe (UI Automation).
+    Uia,
     Print,
     Screen,
 }
@@ -247,6 +263,53 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
     Some(Slot { xr: w - x1, y: y0, w: pw, f })
 }
 
+/// Platz aus den Rechtecken von Tabs, Knöpfen und Adressfeld (relativ zur Fensterecke, Pixel).
+/// Gleiche feste Stelle wie bei der Farb-Erkennung: rechts oben vor den Fenstertasten bzw. links
+/// neben Erweiterungen und Menü; die Größe ist die größte, bei der der Player keinen Tab und keinen
+/// Knopf berührt (mit Abstand) und über der Seite bleibt.
+pub fn slot_from_rects(rects: &[RECT], w: i32, h: i32, scale: f64, want_w: f64) -> Option<Slot> {
+    let px = |dip: f64| (dip * scale).round() as i32;
+    let y0 = px(TOP_DIP);
+    let (band0, band1) = (y0, y0 + px(24.0));
+    // Belegte Spalten in der obersten Leiste.
+    let mut busy = vec![false; w.max(0) as usize];
+    for r in rects.iter().filter(|r| r.top < band1 && r.bottom > band0) {
+        for x in r.left.max(0)..r.right.min(w) {
+            busy[x as usize] = true;
+        }
+    }
+    let start = w - px(CAPTION_DIP);
+    let gap_need = px(40.0);
+    let (mut x, mut gap) = (start, 0);
+    while x > px(8.0) && gap < gap_need {
+        x -= 1;
+        if busy[x as usize] {
+            gap = 0;
+        } else {
+            gap += 1;
+        }
+    }
+    if gap < gap_need {
+        return None;
+    }
+    let x1 = x + gap - px(RIGHT_GAP_DIP);
+    let (gx, gy) = (px(8.0), px(2.0));
+    let nat_w = nat_width(want_w);
+    let fits = |f: f64| {
+        let (pw, ph) = (px(nat_w * f), px(42.0 * f));
+        let x0 = x1 - pw;
+        x0 >= px(8.0) && y0 + ph <= h && !rects.iter().any(|r| r.left - gx < x1 && r.right + gx > x0 && r.top < y0 + ph + gy && r.bottom > y0)
+    };
+    let mut f = F_MAX;
+    while f >= F_MIN && !fits(f) {
+        f -= 0.02;
+    }
+    if f < F_MIN {
+        return None;
+    }
+    Some(Slot { xr: w - x1, y: y0, w: px(nat_w * f), f })
+}
+
 /// Kleinste/größte Skalierung oben, Breite der Fenstertasten, Abstand zum Nachbarn rechts
 /// und vom oberen Rand, in DIP.
 pub const F_MIN: f64 = 0.6;
@@ -279,6 +342,18 @@ pub fn diagnose(top: HWND, dir: &std::path::Path) -> String {
     let _ = writeln!(log, "Streifen {w} x {h}");
     if w <= 0 || h <= 0 {
         return log;
+    }
+    match crate::tabs::scan_once(top, frame, c.top - frame.top) {
+        Ok((tabs, rects)) => {
+            let _ = writeln!(log, "UI Automation: {tabs} Tabs, {} Elemente", rects.len());
+            for r in &rects {
+                let _ = writeln!(log, "  {:?}", (r.left, r.top, r.right, r.bottom));
+            }
+            let _ = writeln!(log, "  Platz: {:?}", slot_from_rects(&rects, w, h, scale, 232.0));
+        }
+        Err(e) => {
+            let _ = writeln!(log, "UI Automation: {e}");
+        }
     }
     let mut buf = Vec::new();
     let printed = print_top(top, frame, w, h, &mut buf);
