@@ -250,6 +250,8 @@ pub struct Dock {
     /// Bildquelle für die Messung oben (wird einmal festgelegt), Anzahl gleicher neuer Messungen.
     top_source: detect::Source,
     top_hits: u32,
+    /// Letzter Grund, warum oben nicht gemessen wurde (nur fürs Protokoll).
+    top_skip: &'static str,
     /// Player sitzt gerade oben (Tastenreihe oben, klappt nach unten auf).
     top: bool,
     pub status: &'static str,
@@ -309,6 +311,7 @@ impl Dock {
             f_anim: 1.0,
             top_source: detect::Source::Unknown,
             top_hits: 0,
+            top_skip: "",
             top: false,
             status: crate::t("noch nicht erkannt", "not detected yet"),
             surf: Surface::new(),
@@ -731,21 +734,33 @@ impl Dock {
 
     /// Im Takt: Platz oben prüfen (Tabs können dazukommen, Leisten sich ändern).
     fn detect_top(&mut self, s: &Settings, g: &Gfx) {
-        if !s.auto_width || self.side != Side::Top || self.drag.is_some() || self.hover_in {
+        if !s.auto_width || self.side != Side::Top || self.drag.is_some() {
             return;
+        }
+        let skip = |d: &mut Dock, why: &'static str| {
+            if d.top_skip != why {
+                crate::log(&format!("keine Messung: {why}"));
+                d.top_skip = why;
+            }
+        };
+        if self.hover_in {
+            return skip(self, "Maus auf dem Player");
         }
         let t = tracker::target();
         if t.is_invalid() || unsafe { IsIconic(t).as_bool() } || win::is_fullscreen(t) || win::is_cloaked(t) {
-            return;
+            return skip(self, "Helium nicht sichtbar");
         }
         // Fenster wird gerade gezogen: erst danach messen.
         if self.top_resize_at.map(|at| at.elapsed().as_millis() < 250).unwrap_or(false) {
-            return;
+            return skip(self, "Fenster wird gezogen");
         }
-        // Mit Platz nur prüfen, solange Helium vorne ist (dort ändert sich etwas).
-        if self.slot.is_some() && !self.top_dirty && unsafe { GetForegroundWindow() } != t {
-            return;
+        // Mit Platz häufig nur, solange Helium (oder ein Fenster von Helium) vorne ist; sonst selten.
+        let fg = unsafe { GetForegroundWindow() };
+        let front = !fg.is_invalid() && (fg == t || unsafe { GetAncestor(fg, GA_ROOTOWNER) } == t || win::same_process(fg, t));
+        if self.slot.is_some() && !self.top_dirty && !front && self.countdown % 8 != 0 {
+            return skip(self, "Helium nicht vorne");
         }
+        self.top_skip = "";
         if self.scan_top(s, t) {
             self.update(s, g);
         }
