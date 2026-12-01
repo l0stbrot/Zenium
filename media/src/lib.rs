@@ -29,6 +29,7 @@ pub use settings::Settings;
 
 const WM_MEDIA: u32 = WM_APP + 12;
 const WM_DOCK_GONE: u32 = WM_APP + 14;
+const WM_TABS: u32 = WM_APP + 15;
 const WM_MOUSELEAVE_: u32 = 0x02A3;
 const T_TICK: usize = 1;
 const T_ANIM: usize = 2;
@@ -140,6 +141,7 @@ pub fn start(hooks: Hooks) -> bool {
         let main = CreateWindowExW(WS_EX_TOOLWINDOW, HOST_CLASS, w!("Zenium Media"), WS_POPUP, 0, 0, 0, 0, None, None, hinst, None)
             .unwrap_or_default();
         MAIN.store(main.0 as isize, Ordering::Relaxed);
+        tabs::set_notify(main, WM_TABS);
 
         let Ok(g) = Gfx::new() else {
             let _ = DestroyWindow(main);
@@ -260,6 +262,11 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         WM_MEDIA => {
             with_app(|a| a.dock.media_changed(&a.s, &a.media, &a.g));
             changed();
+            LRESULT(0)
+        }
+        WM_TABS => {
+            // Neues Ergebnis der Tab-Suche: sofort übernehmen.
+            with_app(|a| a.dock.tabs_changed(&a.s, &a.g));
             LRESULT(0)
         }
         WM_DOCK_GONE => {

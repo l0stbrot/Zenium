@@ -410,8 +410,13 @@ impl Dock {
             self.layout_works = self.detect_layout(s, t);
         }
         let top_mode = s.auto_width && self.side == Side::Top;
-        // Tabs oben: Tabs und Knöpfe im Hintergrund über die Bedienungshilfe lesen lassen.
-        crate::tabs::request((visible && s.enabled && top_mode).then_some((t, self.content_top)));
+        // Tabs oben: Tabs und Knöpfe im Hintergrund über die Bedienungshilfe lesen lassen. Neu
+        // gesucht wird, wenn sich Fenster oder Layout ändern (und bei Tab dazu/weg).
+        crate::tabs::request((visible && s.enabled && top_mode).then(|| (t, win::frame_bounds(t), self.content_top)));
+        // Mit Tabs aus der Bedienungshilfe sofort (auch während des Ziehens) neu rechnen; kostet nichts.
+        if visible && top_mode && self.top_source == detect::Source::Uia {
+            self.scan_top(s, t);
+        }
         // Oben ohne freien Platz: unten links zeigen (abschaltbar, dann ausblenden). Im
         // Anpassen-Modus immer unten links wie von Hand.
         let collapsed_hidden = s.auto_width && !self.edit && if top_mode { self.slot.is_none() && !s.top_fallback } else { self.collapsed };
@@ -679,10 +684,15 @@ impl Dock {
         let slot = match m {
             detect::Measure::Done(sl) => sl,
             detect::Measure::Failed => {
-                crate::log(&format!("scan {:?}: fehlgeschlagen, bleibt {:?}", self.top_source, self.slot));
+                if self.top_source != detect::Source::Uia {
+                    crate::log(&format!("scan {:?}: fehlgeschlagen, bleibt {:?}", self.top_source, self.slot));
+                }
                 return false;
             }
         };
+        if self.top_source == detect::Source::Uia {
+            return self.take_slot(slot, t, r);
+        }
         self.status = if slot.is_some() {
             crate::t("Tabs oben, freier Platz gefunden", "tabs on top, free spot found")
         } else {
@@ -715,7 +725,7 @@ impl Dock {
             verdict = if resized { "übernommen (Größe)" } else { "übernommen (neu)" };
             self.top_hits = 3;
         }
-        let tabs = if self.top_source == detect::Source::Uia { crate::tabs::latest(t, r).map(|f| format!(" {} Tabs", f.tabs)).unwrap_or_default() } else { String::new() };
+        let tabs = if self.top_source == detect::Source::Uia { crate::tabs::latest(t, self.content_top).map(|f| format!(" {} Tabs", f.tabs)).unwrap_or_default() } else { String::new() };
         crate::log(&format!("scan {:?}{tabs}: {:?} -> {verdict} (aktuell {:?})", self.top_source, slot, cur));
         if self.top_hits < 3 || verdict == "gleich" {
             return false;
@@ -736,9 +746,56 @@ impl Dock {
         true
     }
 
-    /// Im Takt: Platz oben prüfen (Tabs können dazukommen, Leisten sich ändern).
-    fn detect_top(&mut self, s: &Settings, g: &Gfx) {
+    /// Tabs aus der Bedienungshilfe sind genau: ohne Beruhigung sofort übernehmen. Nur beim
+    /// Erscheinen etwas Luft verlangen, damit er an der Grenze nicht an- und ausgeht.
+    fn take_slot(&mut self, mut slot: Option<detect::Slot>, t: HWND, r: RECT) -> bool {
+        let cur = self.slot;
+        if cur.is_none() && slot.map(|n| n.f < detect::F_MIN + 0.06).unwrap_or(false) {
+            slot = None;
+        }
+        self.status = if slot.is_some() {
+            crate::t("Tabs oben, freier Platz gefunden", "tabs on top, free spot found")
+        } else {
+            crate::t("Tabs oben, kein Platz, unten links", "tabs on top, no room, bottom left")
+        };
+        if slot == cur {
+            return false;
+        }
+        let big = match (cur, slot) {
+            (Some(a), Some(b)) => (a.f - b.f).abs() >= 0.1 || a.xr != b.xr,
+            _ => true,
+        };
+        if big {
+            let tabs = crate::tabs::latest(t, self.content_top).map(|f| f.tabs).unwrap_or(0);
+            crate::log(&format!("UIA {tabs} Tabs, Breite {}: {:?} (vorher {:?})", r.right - r.left, slot, cur));
+        }
+        match (cur, slot) {
+            (Some(_), Some(_)) if self.shown => crate::start_anim(),
+            (_, Some(n)) => self.f_anim = n.f,
+            _ => {}
+        }
+        self.slot = slot;
+        self.last_rect = RECT::default();
+        true
+    }
+
+    /// Neues Ergebnis der Tab-Suche (aus dem Hintergrund-Thread gemeldet).
+    pub fn tabs_changed(&mut self, s: &Settings, g: &Gfx) {
         if !s.auto_width || self.side != Side::Top || self.drag.is_some() {
+            return;
+        }
+        let t = tracker::target();
+        if t.is_invalid() {
+            return;
+        }
+        self.scan_top(s, t);
+        self.update(s, g);
+    }
+
+    /// Im Takt: Platz oben prüfen (Tabs können dazukommen, Leisten sich ändern). Mit Tabs aus der
+    /// Bedienungshilfe nicht nötig: dann kommt jede Änderung als Meldung.
+    fn detect_top(&mut self, s: &Settings, g: &Gfx) {
+        if !s.auto_width || self.side != Side::Top || self.drag.is_some() || self.top_source == detect::Source::Uia {
             return;
         }
         let skip = |d: &mut Dock, why: &'static str| {

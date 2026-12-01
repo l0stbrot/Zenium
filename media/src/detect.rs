@@ -120,10 +120,12 @@ pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f6
     if matches!(*source, Source::Unknown | Source::Uia) {
         let state = crate::tabs::state();
         if *source == Source::Uia || state != crate::tabs::State::Unavailable {
-            return match crate::tabs::latest(top, frame) {
+            return match crate::tabs::latest(top, content_top - frame.top) {
                 Some(f) => {
                     *source = Source::Uia;
-                    Measure::Done(slot_from_rects(&f.rects, w, h, scale, want_w))
+                    // Rechtecke an die aktuelle Breite anpassen (Fenster wird evtl. gerade gezogen,
+                    // die nächste Suche läuft schon).
+                    Measure::Done(slot_from_rects(&f.rects_for(frame.right - frame.left), w, h, scale, want_w))
                 }
                 None => Measure::Failed,
             };
