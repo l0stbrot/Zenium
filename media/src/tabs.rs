@@ -68,6 +68,8 @@ pub enum State {
 struct Shared {
     /// Fenster, Fensterrahmen und Oberkante der Seite (relativ zur Fensterecke).
     want: Option<(isize, RECT, i32)>,
+    /// Wann sich zuletzt die Fenstergröße geändert hat (während des Ziehens nicht suchen).
+    sized_at: Option<Instant>,
     found: Option<Found>,
     state: State,
     started: bool,
@@ -80,6 +82,7 @@ struct Shared {
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared {
     want: None,
+    sized_at: None,
     found: None,
     state: State::Pending,
     started: false,
@@ -104,7 +107,7 @@ pub fn request(want: Option<(HWND, RECT, i32)>) {
     if s.want == w {
         return;
     }
-    if let Some((h, _, top)) = w {
+    if let Some((h, r, top)) = w {
         // Anderes Fenster oder anderes Layout: altes Ergebnis passt nicht mehr.
         if s.found.as_ref().map(|f| f.hwnd != h || f.content_top != top).unwrap_or(false) {
             s.found = None;
@@ -112,7 +115,15 @@ pub fn request(want: Option<(HWND, RECT, i32)>) {
         if s.want.map(|x| x.0) != Some(h) && s.state != State::Unavailable {
             s.state = State::Pending;
         }
-        s.poke = true;
+        // Nur verschoben: die Rechtecke gelten relativ zur Fensterecke weiter, nichts suchen.
+        let size = |r: RECT| (r.right - r.left, r.bottom - r.top);
+        let same_place = s.want.map(|x| x.0 == h && x.2 == top && size(x.1) == size(r)).unwrap_or(false);
+        if !same_place {
+            if s.want.map(|x| x.0 == h && size(x.1) != size(r)).unwrap_or(false) {
+                s.sized_at = Some(Instant::now());
+            }
+            s.poke = true;
+        }
     }
     s.want = w;
     if w.is_some() && !s.started {
@@ -194,6 +205,18 @@ fn worker() {
                     }
                     s = WAKE.wait_timeout(s, wait.max(Duration::from_millis(1))).unwrap().0;
                 }
+                // Fenster wird gerade in der Größe gezogen: erst danach suchen (bis dahin rechnet
+                // der Player mit den letzten Tabs weiter, ohne Sprünge).
+                if let Some(at) = s.sized_at {
+                    let quiet = Duration::from_millis(140);
+                    if at.elapsed() < quiet {
+                        let left = quiet - at.elapsed();
+                        drop(s);
+                        std::thread::sleep(left);
+                        continue;
+                    }
+                    s.sized_at = None;
+                }
                 if s.poke {
                     s.poke = false;
                     follow = follow.max(3);
@@ -211,6 +234,11 @@ fn worker() {
             let t0 = Instant::now();
             let res = walker.run(&uia, hwnd, frame, content_top, scale);
             last_run = Instant::now();
+            // Fenster hat sich während der Suche bewegt: Ergebnis passt evtl. nicht, nochmal.
+            if win::frame_bounds(hwnd) != frame {
+                follow = follow.max(2);
+                continue;
+            }
             let ms = t0.elapsed().as_millis();
             let mut post = false;
             let mut strip = None;

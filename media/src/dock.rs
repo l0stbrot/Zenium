@@ -249,6 +249,10 @@ pub struct Dock {
     f_anim: f64,
     /// Geschwindigkeit von f_anim (Feder: weich, aber ohne Nachhinken).
     f_vel: f64,
+    /// Nur Helium hat sich bewegt (`follow`): bei gleicher Größe nicht neu zeichnen, nur verschieben.
+    light: bool,
+    /// Woraus das zuletzt gezeichnete Bild entstand.
+    render_key: Option<(i32, i32, u64, u32, u32, bool, bool)>,
     /// Bildquelle für die Messung oben (wird einmal festgelegt), Anzahl gleicher neuer Messungen.
     top_source: detect::Source,
     top_hits: u32,
@@ -312,6 +316,8 @@ impl Dock {
             top_resize_at: None,
             f_anim: 1.0,
             f_vel: 0.0,
+            light: false,
+            render_key: None,
             top_source: detect::Source::Unknown,
             top_hits: 0,
             top_skip: "",
@@ -390,6 +396,13 @@ impl Dock {
         self.last_rect = RECT::default();
         self.snap = m.snapshot();
         self.update(s, g);
+    }
+
+    /// Helium hat sich bewegt oder in der Größe geändert.
+    pub fn follow(&mut self, s: &Settings, g: &Gfx) {
+        self.light = true;
+        self.update(s, g);
+        self.light = false;
     }
 
     pub fn media_changed(&mut self, s: &Settings, m: &Media, g: &Gfx) {
@@ -483,7 +496,21 @@ impl Dock {
         let moved = rect != self.last_rect;
         self.last_rect = rect;
 
-        // Erst Inhalt (und Größe/Position) setzen, dann einsortieren und zeigen.
+        // Helium nur verschoben und Bild unverändert: Fenster nur mitziehen. Neu zeichnen kostet
+        // mehr Zeit, als zwischen zwei Bewegungs-Ereignissen ist, und ließe den Player hinterherhinken.
+        let key = (w, h, self.scale.to_bits(), self.w_dip.to_bits(), self.h_dip.to_bits(), self.top, self.compact_on);
+        if std::mem::take(&mut self.light) && self.shown && !owner_changed && self.render_key == Some(key) {
+            if moved {
+                unsafe {
+                    let _ = SetWindowPos(self.hwnd, None, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER | SWP_NOSIZE | SWP_NOREDRAW);
+                }
+            }
+            return;
+        }
+        self.render_key = Some(key);
+
+        // Erst Inhalt (und Größe/Position) setzen, dann einsortieren und zeigen. Das Bild setzt
+        // Größe und Lage gleich mit (UpdateLayeredWindow).
         self.render(s, g);
 
         if owner_changed || !self.shown {
@@ -498,11 +525,8 @@ impl Dock {
                 }
                 let _ = SetWindowPos(self.hwnd, after, x, y, w, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
             }
-        } else if moved {
-            unsafe {
-                let _ = SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER);
-            }
         }
+        let _ = moved;
 
         if !self.shown {
             self.set_shown(true);

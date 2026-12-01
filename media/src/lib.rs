@@ -256,7 +256,7 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     match msg {
         tracker::WM_TRACK_UPDATE => {
             tracker::clear_pending();
-            with_app(|a| a.dock.update(&a.s, &a.g));
+            with_app(|a| a.dock.follow(&a.s, &a.g));
             LRESULT(0)
         }
         WM_MEDIA => {
