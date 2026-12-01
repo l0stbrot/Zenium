@@ -122,7 +122,8 @@ pub fn request(want: Option<(HWND, RECT, i32)>) {
     WAKE.notify_one();
 }
 
-fn poke() {
+/// Anlass melden (Tab-Ereignis aus Windows oder UI Automation).
+pub fn poke() {
     SHARED.lock().unwrap().poke = true;
     WAKE.notify_one();
 }
@@ -171,6 +172,9 @@ fn worker() {
         let mut misses = 0;
         // Nachlauf nach einem Anlass: so lange kurz hintereinander suchen, bis zweimal dasselbe kommt.
         let mut follow = 0u32;
+        // Durchläufe ohne Änderung hintereinander: dann ruhiger werden (z. B. ständige Ereignisse
+        // von einer Ladeanimation), bei der nächsten Änderung wieder schnell.
+        let mut idle = 0u32;
         let mut last_run = Instant::now();
         loop {
             // Warten auf Anlass, Nachlauf oder Absicherung.
@@ -183,7 +187,7 @@ fn worker() {
                     let wait = if s.want.is_none() {
                         Duration::from_secs(5)
                     } else {
-                        Duration::from_millis(3000).saturating_sub(last_run.elapsed())
+                        Duration::from_millis(5000).saturating_sub(last_run.elapsed())
                     };
                     if s.want.is_some() && wait.is_zero() {
                         break;
@@ -197,8 +201,9 @@ fn worker() {
                 s.want
             };
             let Some((h, _, content_top)) = want else { continue };
-            if follow > 0 && last_run.elapsed() < Duration::from_millis(90) {
-                std::thread::sleep(Duration::from_millis(90) - last_run.elapsed());
+            let gap = Duration::from_millis(if idle >= 4 { 400 } else { 60 });
+            if last_run.elapsed() < gap {
+                std::thread::sleep(gap - last_run.elapsed());
             }
             let hwnd = HWND(h as *mut _);
             let frame = win::frame_bounds(hwnd);
@@ -208,35 +213,25 @@ fn worker() {
             last_run = Instant::now();
             let ms = t0.elapsed().as_millis();
             let mut post = false;
+            let mut strip = None;
             {
                 let mut s = SHARED.lock().unwrap();
                 match res {
                     Some(r) if r.tabs > 0 => {
                         let found = Found { hwnd: h, frame, content_top, tabs: r.tabs, rects: r.rects };
-                        if s.state != State::Works {
-                            crate::log(&format!("UI Automation: {} Tabs, {} Elemente oben ({ms} ms)", found.tabs, found.rects.len()));
-                        }
                         misses = 0;
                         s.state = State::Works;
                         if s.found.as_ref() != Some(&found) {
+                            crate::log(&format!("UI Automation: {} Tabs, {} Elemente ({ms} ms)", found.tabs, found.rects.len()));
                             s.found = Some(found);
                             post = true;
                             follow = follow.max(2); // bewegt sich noch: gleich nochmal
+                            idle = 0;
                         } else {
                             follow = follow.saturating_sub(1);
+                            idle += 1;
                         }
-                        // Ereignis an die (evtl. neue) Tableiste hängen.
-                        if let Some(strip) = r.strip {
-                            let same = watched.as_ref().map(|w| uia.CompareElements(w, &strip).map(|b| b.as_bool()).unwrap_or(false)).unwrap_or(false);
-                            if !same {
-                                if let Some(old) = watched.take() {
-                                    let _ = uia.RemoveStructureChangedEventHandler(&old, &handler);
-                                }
-                                if uia.AddStructureChangedEventHandler(&strip, TreeScope_Subtree, None, &handler).is_ok() {
-                                    watched = Some(strip);
-                                }
-                            }
-                        }
+                        strip = r.strip;
                     }
                     other => {
                         misses += 1;
@@ -252,6 +247,20 @@ fn worker() {
                 }
                 if post && s.notify != 0 {
                     let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(HWND(s.notify as *mut _), s.msg, WPARAM(0), LPARAM(0));
+                }
+            }
+            // Ereignis an die (evtl. neue) Tableiste hängen. Ohne Sperre: Entfernen wartet auf
+            // laufende Ereignisse, und die wollen die Sperre.
+            if let Some(strip) = strip {
+                let same = watched.as_ref().map(|w| uia.CompareElements(w, &strip).map(|b| b.as_bool()).unwrap_or(false)).unwrap_or(false);
+                if !same {
+                    if let Some(old) = watched.take() {
+                        let _ = uia.RemoveStructureChangedEventHandler(&old, &handler);
+                    }
+                    match uia.AddStructureChangedEventHandler(&strip, TreeScope_Subtree, None, &handler) {
+                        Ok(()) => watched = Some(strip),
+                        Err(e) => crate::log(&format!("UI Automation: Ereignis nicht angemeldet: {e}")),
+                    }
                 }
             }
         }

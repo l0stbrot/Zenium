@@ -302,13 +302,24 @@ pub fn slot_from_rects(rects: &[RECT], w: i32, h: i32, scale: f64, want_w: f64) 
         let x0 = x1 - pw;
         x0 >= px(8.0) && y0 + ph <= h && !rects.iter().any(|r| r.left - gx < x1 && r.right + gx > x0 && r.top < y0 + ph + gy && r.bottom > y0)
     };
-    let mut f = F_MAX;
-    while f >= F_MIN && !fits(f) {
-        f -= 0.02;
-    }
-    if f < F_MIN {
+    // Größte passende Größe stufenlos (passt f, passt auch jedes kleinere).
+    if !fits(F_MIN) {
         return None;
     }
+    let f = if fits(F_MAX) {
+        F_MAX
+    } else {
+        let (mut lo, mut hi) = (F_MIN, F_MAX);
+        while hi - lo > 0.002 {
+            let mid = (lo + hi) / 2.0;
+            if fits(mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
     Some(Slot { xr: w - x1, y: y0, w: px(nat_w * f), f })
 }
 

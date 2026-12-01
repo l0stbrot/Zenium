@@ -25,6 +25,8 @@ thread_local! {
     // Positions-Hook nur für den Prozess des Ziel-Fensters: (pid, Hook). Systemweit käme jede
     // Maus- und Cursorbewegung jedes Programms an.
     static LOC_HOOK: std::cell::Cell<(u32, isize)> = const { std::cell::Cell::new((0, 0)) };
+    // Für denselben Prozess: Elemente erscheinen/verschwinden/ordnen sich neu (Tab dazu/weg).
+    static ELEM_HOOK: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
 const CONTENT_CLASS: &str = "Chrome_RenderWidgetHostHWND";
@@ -50,6 +52,18 @@ fn hook_location(pid: u32) {
     if hook != 0 {
         unsafe {
             let _ = UnhookWinEvent(HWINEVENTHOOK(hook as *mut _));
+        }
+    }
+    let eh = ELEM_HOOK.with(|c| c.replace(0));
+    if eh != 0 {
+        unsafe {
+            let _ = UnhookWinEvent(HWINEVENTHOOK(eh as *mut _));
+        }
+    }
+    if pid != 0 {
+        let h = unsafe { SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_REORDER, None, Some(on_elem), pid, 0, WINEVENT_OUTOFCONTEXT) };
+        if !h.is_invalid() {
+            ELEM_HOOK.with(|c| c.set(h.0 as isize));
         }
     }
     let mut new = 0isize;
@@ -110,7 +124,23 @@ pub fn stop() {
     });
 }
 
+/// Ereignisse an Bedienelementen in Heliums Fenster (nicht in der Seite): Tab geöffnet, geschlossen,
+/// verschoben, Tab-Animation. Weckt nur die Tab-Suche (die fasst Ereignisse selbst zusammen).
+unsafe extern "system" fn on_elem(_: HWINEVENTHOOK, _ev: u32, h: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    if id_object == OBJID_WINDOW.0 && id_child == 0 {
+        return; // ganze Fenster: erledigt on_event
+    }
+    if !h.is_invalid() && h == target() {
+        crate::tabs::poke();
+    }
+}
+
 unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
+    // Bewegt sich ein Bedienelement in Heliums Fenster (Tab-Animation), Tabs neu lesen.
+    if ev == EVENT_OBJECT_LOCATIONCHANGE && id_object != OBJID_WINDOW.0 && id_object != OBJID_CARET.0 && id_object != OBJID_CURSOR.0 && !h.is_invalid() && h == target() {
+        crate::tabs::poke();
+        return;
+    }
     // Nur Ereignisse, die ganze Fenster betreffen (nicht Cursor, Caret, Steuerelemente).
     if id_object != OBJID_WINDOW.0 || id_child != 0 || h.is_invalid() {
         return;

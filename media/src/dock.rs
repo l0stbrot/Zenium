@@ -247,6 +247,8 @@ pub struct Dock {
     top_resize_at: Option<Instant>,
     /// Angezeigte Größe oben; läuft weich auf `slot.f` zu.
     f_anim: f64,
+    /// Geschwindigkeit von f_anim (Feder: weich, aber ohne Nachhinken).
+    f_vel: f64,
     /// Bildquelle für die Messung oben (wird einmal festgelegt), Anzahl gleicher neuer Messungen.
     top_source: detect::Source,
     top_hits: u32,
@@ -309,6 +311,7 @@ impl Dock {
             top_pending: None,
             top_resize_at: None,
             f_anim: 1.0,
+            f_vel: 0.0,
             top_source: detect::Source::Unknown,
             top_hits: 0,
             top_skip: "",
@@ -556,11 +559,22 @@ impl Dock {
         // Größe oben weich anpassen (Platz wird knapper/größer).
         let f_target = self.slot.map(|sl| sl.f).unwrap_or(self.f_anim);
         let mut sized = false;
-        if self.top && (self.f_anim - f_target).abs() > 0.002 {
-            let k = (dt / 90.0).min(1.0) as f64;
-            self.f_anim += (f_target - self.f_anim) * k;
-            if (self.f_anim - f_target).abs() <= 0.002 {
+        if self.top && ((self.f_anim - f_target).abs() > 0.001 || self.f_vel.abs() > 0.01) {
+            // Kritisch gedämpfte Feder: folgt einem wandernden Ziel ohne Ruckeln (Geschwindigkeit
+            // bleibt stetig) und kommt ohne Überschwingen in ~150 ms an. In kleinen Schritten
+            // rechnen, damit schwankende Zeitgeber nichts ausmachen.
+            let omega = 28.0f64;
+            let mut left = dt as f64 / 1000.0;
+            while left > 0.0 {
+                let h = left.min(0.004);
+                let acc = omega * omega * (f_target - self.f_anim) - 2.0 * omega * self.f_vel;
+                self.f_vel += acc * h;
+                self.f_anim += self.f_vel * h;
+                left -= h;
+            }
+            if (self.f_anim - f_target).abs() <= 0.001 && self.f_vel.abs() <= 0.01 {
                 self.f_anim = f_target;
+                self.f_vel = 0.0;
             }
             sized = true;
         }
@@ -582,7 +596,7 @@ impl Dock {
         } else if resized || faded {
             self.render(s, g);
         }
-        let running = self.alpha != a_target || self.expand != ex_target || self.leave_since.is_some() || (self.top && (self.f_anim - f_target).abs() > 0.002);
+        let running = self.alpha != a_target || self.expand != ex_target || self.leave_since.is_some() || (self.top && (self.f_anim - f_target).abs() > 0.001);
         if !running {
             self.anim_at = None;
         }
@@ -738,7 +752,10 @@ impl Dock {
         // Größe weich nachführen; beim ersten Erscheinen gleich in der richtigen Größe.
         match (cur, slot) {
             (Some(_), Some(_)) if self.shown => crate::start_anim(),
-            (_, Some(n)) => self.f_anim = n.f,
+            (_, Some(n)) => {
+                self.f_anim = n.f;
+                self.f_vel = 0.0;
+            }
             _ => {}
         }
         self.slot = slot;
@@ -771,7 +788,10 @@ impl Dock {
         }
         match (cur, slot) {
             (Some(_), Some(_)) if self.shown => crate::start_anim(),
-            (_, Some(n)) => self.f_anim = n.f,
+            (_, Some(n)) => {
+                self.f_anim = n.f;
+                self.f_vel = 0.0;
+            }
             _ => {}
         }
         self.slot = slot;
