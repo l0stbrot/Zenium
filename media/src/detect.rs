@@ -272,55 +272,55 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
 pub fn slot_from_rects(rects: &[RECT], w: i32, h: i32, scale: f64, want_w: f64) -> Option<Slot> {
     let px = |dip: f64| (dip * scale).round() as i32;
     let y0 = px(TOP_DIP);
-    let (band0, band1) = (y0, y0 + px(24.0));
-    // Belegte Spalten in der obersten Leiste.
-    let mut busy = vec![false; w.max(0) as usize];
-    for r in rects.iter().filter(|r| r.top < band1 && r.bottom > band0) {
-        for x in r.left.max(0)..r.right.min(w) {
-            busy[x as usize] = true;
-        }
-    }
     let start = w - px(CAPTION_DIP);
     let gap_need = px(40.0);
-    let (mut x, mut gap) = (start, 0);
-    while x > px(8.0) && gap < gap_need {
-        x -= 1;
-        if busy[x as usize] {
-            gap = 0;
-        } else {
-            gap += 1;
-        }
-    }
-    if gap < gap_need {
-        return None;
-    }
-    let x1 = x + gap - px(RIGHT_GAP_DIP);
     let (gx, gy) = (px(8.0), px(2.0));
     let nat_w = nat_width(want_w);
-    let fits = |f: f64| {
-        let (pw, ph) = (px(nat_w * f), px(42.0 * f));
-        let x0 = x1 - pw;
-        x0 >= px(8.0) && y0 + ph + px(BOTTOM_DIP) <= h && !rects.iter().any(|r| r.left - gx < x1 && r.right + gx > x0 && r.top < y0 + ph + gy && r.bottom > y0)
-    };
-    // Größte passende Größe stufenlos (passt f, passt auch jedes kleinere).
-    if !fits(F_MIN) {
-        return None;
-    }
-    let f = if fits(F_MAX) {
-        F_MAX
-    } else {
-        let (mut lo, mut hi) = (F_MIN, F_MAX);
-        while hi - lo > 0.002 {
-            let mid = (lo + hi) / 2.0;
-            if fits(mid) {
-                lo = mid;
-            } else {
-                hi = mid;
+    // Rechter Anker für eine Höhe: links neben allem, was in den Zeilen, die der Player bei dieser
+    // Größe überdeckt, rechts zusammenhängend steht (Fenstertasten, Erweiterungen, Menü). Reicht
+    // der Player bis in die Symbolleiste, rückt er links neben deren Symbole, statt kleiner zu bleiben.
+    let anchor = |ph: i32| -> Option<i32> {
+        let (b0, b1) = (y0, (y0 + ph + gy).max(y0 + px(24.0)));
+        let band: Vec<&RECT> = rects.iter().filter(|r| r.top < b1 && r.bottom > b0).collect();
+        let mut a = start;
+        loop {
+            let next = band.iter().filter(|r| r.right > a - gap_need && r.left < a.max(start + 1)).map(|r| r.left).min();
+            match next {
+                Some(l) if l < a => a = l,
+                _ => break,
             }
         }
-        lo
+        let x1 = a - px(RIGHT_GAP_DIP);
+        (x1 > px(68.0)).then_some(x1)
     };
-    Some(Slot { xr: w - x1, y: y0, w: px(nat_w * f), f })
+    let place = |f: f64| -> Option<i32> {
+        let (pw, ph) = (px(nat_w * f), px(42.0 * f));
+        if y0 + ph + px(BOTTOM_DIP) > h {
+            return None;
+        }
+        let x1 = anchor(ph)?;
+        let x0 = x1 - pw;
+        let hit = rects.iter().any(|r| r.left - gx < x1 && r.right + gx > x0 && r.top < y0 + ph + gy && r.bottom > y0);
+        (x0 >= px(8.0) && !hit).then_some(x1)
+    };
+    // Von groß nach klein grob suchen, dann fein nachschärfen (stufenlos).
+    let mut f = F_MAX;
+    while f >= F_MIN && place(f).is_none() {
+        f -= 0.02;
+    }
+    if f < F_MIN {
+        return None;
+    }
+    let mut best = f;
+    let mut t = f + 0.002;
+    while t < (f + 0.02).min(F_MAX + 1e-9) {
+        if place(t).is_some() {
+            best = t;
+        }
+        t += 0.002;
+    }
+    let x1 = place(best)?;
+    Some(Slot { xr: w - x1, y: y0, w: px(nat_w * best), f: best })
 }
 
 /// Kleinste/größte Skalierung oben, Breite der Fenstertasten, Abstand zum Nachbarn rechts
