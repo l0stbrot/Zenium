@@ -3,13 +3,14 @@
 A small Windows tray app for the [Helium](https://github.com/imputnet/helium) browser.
 Zenium runs **next to your normal Helium installation**. It is not a fork or a patched build of Helium,
 and it does not change any Helium files.
-It adds two features in one lightweight process (about 0.7 MB, Rust, no runtime needed):
+It adds two features in one lightweight process (about 0.8 MB, Rust, no runtime needed):
 
 - **Glass tab bar:** makes Helium's tab bar see-through with an acrylic (frosted) or clear glass effect.
 - **Media player:** a compact player with cover art, play/pause, previous/next, ±10 seconds and volume.
   It expands when you hover over it. The tab layout is detected automatically: with vertical tabs it sits
   at the bottom of the tab bar (left or right), with Classic, Dynamic or Compact tabs it is pinned to
-  the top right corner and scales with the free space there (it hides when there is none).
+  the top right corner and scales with the free space next to your tabs. When there is no room, it moves to
+  the bottom left of the window (or hides, if you turn that off).
 
 The interface is available in **English and German** (automatic by Windows language, or set it under
 *General › Language*). Colors follow the Windows light/dark mode and accent color.
@@ -73,6 +74,10 @@ Both modes use the same color-key method, so they have the same limits (see belo
 - **Media player:** reads what is playing from the Windows media controls (the same source as the Windows
   volume flyout), so it also works with Spotify and other apps. The volume control changes the app's volume
   in the Windows volume mixer. For Helium that means all of Helium, not a single tab.
+- **Placement with tabs on top:** Zenium asks Windows UI Automation (the accessibility interface) where
+  Helium's tabs, buttons and address bar are. It only reads their positions and types, never tab titles,
+  URLs or page content, and only while the player is shown. It re-checks only when the window size, the
+  layout or the number of tabs changes.
 
 ## Known limits
 
@@ -95,6 +100,10 @@ Zenium has no network access and collects nothing. It only writes:
 - `%APPDATA%\Zenium\` (`glass.ini`, `media.json`, `app.ini`, and `audio.log` if no mixer session was found)
 - the autostart entry `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Zenium` (only if you turn it on)
 - Helium shortcuts, only if you turn on *Adjust shortcuts* (turning it off restores them)
+
+Two troubleshooting switches write files next to `Zenium.exe`, only when you start it with them:
+`--log` writes `zenium-log.txt` (window sizes and placement decisions), `--diag` writes `zenium-diag.txt`
+plus two images of Helium's top bar. These images show your open tabs, so look at them before sharing.
 
 ## Uninstall
 
