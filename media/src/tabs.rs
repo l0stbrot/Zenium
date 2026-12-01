@@ -28,6 +28,11 @@ pub enum Anchor {
     Right,
     /// Linke Kante fest, rechte läuft mit (Adressfeld).
     Stretch,
+    /// Ein Tab. Bleibt stehen; nur wenn die Tableiste voll war, werden die Tabs beim
+    /// Größerziehen breiter (rechte Kante läuft mit).
+    Tab,
+    /// Direkt hinter dem letzten Tab („+“): wandert bei voller Tableiste beim Größerziehen mit.
+    TabEnd,
 }
 
 /// Ergebnis eines Durchlaufs. Rechtecke relativ zur sichtbaren Fensterecke (`frame`), in Pixeln.
@@ -38,16 +43,23 @@ pub struct Found {
     pub content_top: i32,
     pub tabs: usize,
     pub rects: Vec<(RECT, Anchor)>,
+    /// Tableiste reichte bis an die Knöpfe rechts (Tabs gestaucht).
+    pub full: bool,
 }
 
 impl Found {
     /// Rechtecke für eine andere Fensterbreite umrechnen (während das Fenster gezogen wird).
     pub fn rects_for(&self, width: i32) -> Vec<RECT> {
         let dw = width - (self.frame.right - self.frame.left);
+        // Gestauchte Tabs werden beim Größerziehen breiter, „+“ wandert nach rechts. Wie weit genau,
+        // weiß erst die nächste Suche; bis dahin vorsichtig annehmen, dass sie mitwachsen.
+        let grow = if self.full && dw > 0 { dw } else { 0 };
         self.rects
             .iter()
             .map(|&(r, a)| match a {
                 Anchor::Left => r,
+                Anchor::Tab => RECT { right: r.right + grow, ..r },
+                Anchor::TabEnd => RECT { left: r.left + grow, right: r.right + grow, ..r },
                 Anchor::Right => RECT { left: r.left + dw, right: r.right + dw, ..r },
                 Anchor::Stretch => RECT { right: (r.right + dw).max(r.left + 1), ..r },
             })
@@ -246,7 +258,7 @@ fn worker() {
                 let mut s = SHARED.lock().unwrap();
                 match res {
                     Some(r) if r.tabs > 0 => {
-                        let found = Found { hwnd: h, frame, content_top, tabs: r.tabs, rects: r.rects };
+                        let found = Found { hwnd: h, frame, content_top, tabs: r.tabs, rects: r.rects, full: r.full };
                         misses = 0;
                         s.state = State::Works;
                         if s.found.as_ref() != Some(&found) {
@@ -300,6 +312,7 @@ struct Walk {
     rects: Vec<(RECT, Anchor)>,
     /// Element, dessen Kinder die Tabs sind.
     strip: Option<IUIAutomationElement>,
+    full: bool,
 }
 
 struct Walker {
@@ -322,25 +335,46 @@ impl Walker {
         let root = uia.ElementFromHandle(hwnd).ok()?;
         let limit = frame.top + content_top;
         let mut items = Vec::new();
-        let mut w = Walk { tabs: 0, rects: Vec::new(), strip: None };
+        let mut w = Walk { tabs: 0, rects: Vec::new(), strip: None, full: false };
         let mut budget = 2500usize;
         self.walk(&root, frame, limit, 0, &mut items, &mut w, &mut budget);
         // Was deutlich rechts vom letzten Tab steht, hängt am rechten Rand; das Adressfeld dehnt sich.
         let last_tab = items.iter().filter(|x| x.1 == UIA_TabItemControlTypeId).map(|x| x.0.right).max().unwrap_or(0);
         let near = (48.0 * scale) as i32;
+        let slack = (4.0 * scale) as i32;
         w.rects = items
             .into_iter()
             .map(|(r, ct)| {
-                let a = if ct == UIA_EditControlTypeId {
+                let a = if ct == UIA_TabItemControlTypeId {
+                    Anchor::Tab
+                } else if ct == UIA_EditControlTypeId {
                     Anchor::Stretch
-                } else if ct != UIA_TabItemControlTypeId && r.left >= last_tab + near {
+                } else if r.left >= last_tab + near {
                     Anchor::Right
+                } else if r.left >= last_tab - slack {
+                    Anchor::TabEnd
                 } else {
                     Anchor::Left
                 };
                 (r, a)
             })
             .collect();
+        // Voll: zwischen Ende der Tableiste und den Knöpfen rechts (in derselben Zeile) ist
+        // kaum Platz. Dann hat Chromium die Tabs gestaucht.
+        let tabs: Vec<RECT> = w.rects.iter().filter(|x| x.1 == Anchor::Tab).map(|x| x.0).collect();
+        if let (Some(t0), Some(t1)) = (tabs.iter().map(|r| r.top).min(), tabs.iter().map(|r| r.bottom).max()) {
+            let end = w.rects.iter().filter(|x| matches!(x.1, Anchor::Tab | Anchor::TabEnd)).map(|x| x.0.right).max().unwrap_or(0);
+            let width = frame.right - frame.left;
+            let limit_r = w
+                .rects
+                .iter()
+                .filter(|x| x.1 == Anchor::Right && x.0.top < t1 && x.0.bottom > t0)
+                .map(|x| x.0.left)
+                .min()
+                .unwrap_or(width - (138.0 * scale) as i32)
+                .min(width - (138.0 * scale) as i32);
+            w.full = limit_r - end < (100.0 * scale) as i32;
+        }
         Some(w)
     }
 

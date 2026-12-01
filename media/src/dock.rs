@@ -251,6 +251,8 @@ pub struct Dock {
     f_vel: f64,
     /// Nur Helium hat sich bewegt (`follow`): bei gleicher Größe nicht neu zeichnen, nur verschieben.
     light: bool,
+    /// Fenstergröße bei der letzten Platzberechnung (ändert sie sich, wird gerade gezogen).
+    last_fsize: (i32, i32),
     /// Woraus das zuletzt gezeichnete Bild entstand.
     render_key: Option<(i32, i32, u64, u32, u32, bool, bool)>,
     /// Bildquelle für die Messung oben (wird einmal festgelegt), Anzahl gleicher neuer Messungen.
@@ -317,6 +319,7 @@ impl Dock {
             f_anim: 1.0,
             f_vel: 0.0,
             light: false,
+            last_fsize: (0, 0),
             render_key: None,
             top_source: detect::Source::Unknown,
             top_hits: 0,
@@ -791,6 +794,9 @@ impl Dock {
     /// Erscheinen etwas Luft verlangen, damit er an der Grenze nicht an- und ausgeht.
     fn take_slot(&mut self, mut slot: Option<detect::Slot>, t: HWND, r: RECT) -> bool {
         let cur = self.slot;
+        let size = (r.right - r.left, r.bottom - r.top);
+        let resizing = size != self.last_fsize;
+        self.last_fsize = size;
         if cur.is_none() && slot.map(|n| n.f < detect::F_MIN + 0.06).unwrap_or(false) {
             slot = None;
         }
@@ -810,8 +816,14 @@ impl Dock {
             let tabs = crate::tabs::latest(t, self.content_top).map(|f| f.tabs).unwrap_or(0);
             crate::log(&format!("UIA {tabs} Tabs, Breite {}: {:?} (vorher {:?})", r.right - r.left, slot, cur));
         }
+        // Während das Fenster gezogen wird: Größe hängt fest am Fenster (kein Nachlaufen, sonst
+        // ragt der Player beim schnellen Kleinerziehen kurz in die Tabs). Sonst (Tab dazu/weg,
+        // Korrektur nach dem Ziehen) weich über die Feder.
         match (cur, slot) {
-            (Some(_), Some(_)) if self.shown => crate::start_anim(),
+            (Some(_), Some(n)) if self.shown && !resizing => {
+                let _ = n;
+                crate::start_anim()
+            }
             (_, Some(n)) => {
                 self.f_anim = n.f;
                 self.f_vel = 0.0;

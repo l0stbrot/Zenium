@@ -15,7 +15,7 @@ mod tracker;
 mod win;
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -76,11 +76,45 @@ fn main_hwnd() -> HWND {
 }
 
 /// Animations-Takt (60 Hz) starten; läuft, bis nichts mehr animiert.
+/// Takt kommt aus einem eigenen Thread, der auf jedes Bild von Windows wartet (DwmFlush):
+/// gleichmäßig im Bildschirmtakt statt im groben 16-ms-Zeitgeber (der mal 15, mal 31 ms liefert).
 pub(crate) fn start_anim() {
-    unsafe {
-        SetTimer(main_hwnd(), T_ANIM, 16, None);
+    ANIM_KICK.store(true, Ordering::Release);
+    if ANIM_ON.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let main = MAIN.load(Ordering::Relaxed);
+    let ok = std::thread::Builder::new()
+        .name("zenium-anim".into())
+        .spawn(move || {
+            while ANIM_ON.load(Ordering::Acquire) {
+                let t0 = std::time::Instant::now();
+                let flushed = unsafe { windows::Win32::Graphics::Dwm::DwmFlush().is_ok() };
+                // Ohne DWM-Takt (oder wenn er sofort zurückkehrt): selbst ~60 Hz warten.
+                if !flushed || t0.elapsed() < std::time::Duration::from_millis(4) {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                if !ANIM_FRAME.swap(true, Ordering::AcqRel) {
+                    unsafe {
+                        let _ = PostMessageW(win::hwnd(main), WM_ANIM, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        })
+        .is_ok();
+    if !ok {
+        ANIM_ON.store(false, Ordering::Release);
+        unsafe {
+            SetTimer(main_hwnd(), T_ANIM, 16, None);
+        }
     }
 }
+
+static ANIM_ON: AtomicBool = AtomicBool::new(false);
+static ANIM_FRAME: AtomicBool = AtomicBool::new(false);
+/// Während eines Schritts neu angestoßen: nicht anhalten.
+static ANIM_KICK: AtomicBool = AtomicBool::new(false);
+const WM_ANIM: u32 = WM_APP + 16;
 
 fn post_main(msg: u32) {
     unsafe {
@@ -288,6 +322,15 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     SetTimer(h, T_TICK, want, None);
                 }
             });
+            LRESULT(0)
+        }
+        WM_ANIM => {
+            ANIM_FRAME.store(false, Ordering::Release);
+            ANIM_KICK.store(false, Ordering::Release);
+            let running = with_app(|a| a.dock.anim_step(&a.s, &a.g));
+            if running != Some(true) && !ANIM_KICK.load(Ordering::Acquire) {
+                ANIM_ON.store(false, Ordering::Release);
+            }
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_ANIM => {
