@@ -10,11 +10,12 @@ mod dock;
 mod media;
 pub mod render;
 pub mod settings;
+mod tabs;
 mod tracker;
 mod win;
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -28,6 +29,7 @@ pub use settings::Settings;
 
 const WM_MEDIA: u32 = WM_APP + 12;
 const WM_DOCK_GONE: u32 = WM_APP + 14;
+const WM_TABS: u32 = WM_APP + 15;
 const WM_MOUSELEAVE_: u32 = 0x02A3;
 const T_TICK: usize = 1;
 const T_ANIM: usize = 2;
@@ -74,11 +76,45 @@ fn main_hwnd() -> HWND {
 }
 
 /// Animations-Takt (60 Hz) starten; läuft, bis nichts mehr animiert.
+/// Takt kommt aus einem eigenen Thread, der auf jedes Bild von Windows wartet (DwmFlush):
+/// gleichmäßig im Bildschirmtakt statt im groben 16-ms-Zeitgeber (der mal 15, mal 31 ms liefert).
 pub(crate) fn start_anim() {
-    unsafe {
-        SetTimer(main_hwnd(), T_ANIM, 16, None);
+    ANIM_KICK.store(true, Ordering::Release);
+    if ANIM_ON.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let main = MAIN.load(Ordering::Relaxed);
+    let ok = std::thread::Builder::new()
+        .name("zenium-anim".into())
+        .spawn(move || {
+            while ANIM_ON.load(Ordering::Acquire) {
+                let t0 = std::time::Instant::now();
+                let flushed = unsafe { windows::Win32::Graphics::Dwm::DwmFlush().is_ok() };
+                // Ohne DWM-Takt (oder wenn er sofort zurückkehrt): selbst ~60 Hz warten.
+                if !flushed || t0.elapsed() < std::time::Duration::from_millis(4) {
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                if !ANIM_FRAME.swap(true, Ordering::AcqRel) {
+                    unsafe {
+                        let _ = PostMessageW(win::hwnd(main), WM_ANIM, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        })
+        .is_ok();
+    if !ok {
+        ANIM_ON.store(false, Ordering::Release);
+        unsafe {
+            SetTimer(main_hwnd(), T_ANIM, 16, None);
+        }
     }
 }
+
+static ANIM_ON: AtomicBool = AtomicBool::new(false);
+static ANIM_FRAME: AtomicBool = AtomicBool::new(false);
+/// Während eines Schritts neu angestoßen: nicht anhalten.
+static ANIM_KICK: AtomicBool = AtomicBool::new(false);
+const WM_ANIM: u32 = WM_APP + 16;
 
 fn post_main(msg: u32) {
     unsafe {
@@ -139,6 +175,7 @@ pub fn start(hooks: Hooks) -> bool {
         let main = CreateWindowExW(WS_EX_TOOLWINDOW, HOST_CLASS, w!("Zenium Media"), WS_POPUP, 0, 0, 0, 0, None, None, hinst, None)
             .unwrap_or_default();
         MAIN.store(main.0 as isize, Ordering::Relaxed);
+        tabs::set_notify(main, WM_TABS);
 
         let Ok(g) = Gfx::new() else {
             let _ = DestroyWindow(main);
@@ -253,12 +290,17 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     match msg {
         tracker::WM_TRACK_UPDATE => {
             tracker::clear_pending();
-            with_app(|a| a.dock.update(&a.s, &a.g));
+            with_app(|a| a.dock.follow(&a.s, &a.g));
             LRESULT(0)
         }
         WM_MEDIA => {
             with_app(|a| a.dock.media_changed(&a.s, &a.media, &a.g));
             changed();
+            LRESULT(0)
+        }
+        WM_TABS => {
+            // Neues Ergebnis der Tab-Suche: sofort übernehmen.
+            with_app(|a| a.dock.tabs_changed(&a.s, &a.g));
             LRESULT(0)
         }
         WM_DOCK_GONE => {
@@ -280,6 +322,15 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                     SetTimer(h, T_TICK, want, None);
                 }
             });
+            LRESULT(0)
+        }
+        WM_ANIM => {
+            ANIM_FRAME.store(false, Ordering::Release);
+            ANIM_KICK.store(false, Ordering::Release);
+            let running = with_app(|a| a.dock.anim_step(&a.s, &a.g));
+            if running != Some(true) && !ANIM_KICK.load(Ordering::Acquire) {
+                ANIM_ON.store(false, Ordering::Release);
+            }
             LRESULT(0)
         }
         WM_TIMER if wp.0 == T_ANIM => {
@@ -376,4 +427,46 @@ pub(crate) fn en() -> bool {
 /// Text in der eingestellten Sprache.
 pub(crate) fn t(de: &'static str, en_: &'static str) -> &'static str {
     if en() { en_ } else { de }
+}
+
+/// Fehlersuche für die Platzsuche oben (`Zenium.exe --diag`): legt Bilder und ein Protokoll
+/// in `dir` ab und liefert das Protokoll.
+pub fn diagnose(dir: &std::path::Path) -> String {
+    let s = Settings::load();
+    tracker::set_contains(s.browser_path_contains.clone());
+    tracker::refresh();
+    let t = tracker::target();
+    let log = if t.is_invalid() {
+        "kein Helium-Fenster gefunden\n".to_string()
+    } else {
+        detect::diagnose(t, dir)
+    };
+    let _ = std::fs::write(dir.join("zenium-diag.txt"), &log);
+    tracker::stop();
+    log
+}
+
+// ------------------------------------------------------------------ Protokoll (Fehlersuche)
+
+static LOG: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// Protokoll der Platzsuche oben einschalten (`Zenium.exe --log`): Datei neben der exe.
+pub fn enable_log(path: &std::path::Path) {
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut l) = LOG.lock() {
+            *l = Some(f);
+        }
+    }
+    log("--- Protokoll gestartet");
+}
+
+pub(crate) fn log(msg: &str) {
+    use std::io::Write;
+    if let Ok(mut l) = LOG.lock() {
+        if let Some(f) = l.as_mut() {
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 86_400_000).unwrap_or(0);
+            let (h, m, s, x) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
+            let _ = writeln!(f, "{h:02}:{m:02}:{s:02}.{x:03} UTC  {msg}");
+        }
+    }
 }

@@ -111,3 +111,13 @@ pub fn reg_dword(path: &str, name: &str) -> Option<u32> {
 pub fn apps_light() -> bool {
     reg_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(1)
 }
+
+/// Gehören beide Fenster zum selben Prozess?
+pub fn same_process(a: HWND, b: HWND) -> bool {
+    let (mut pa, mut pb) = (0u32, 0u32);
+    unsafe {
+        GetWindowThreadProcessId(a, Some(&mut pa));
+        GetWindowThreadProcessId(b, Some(&mut pb));
+    }
+    pa != 0 && pa == pb
+}
