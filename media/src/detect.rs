@@ -252,7 +252,7 @@ fn find_slot(buf: &[u32], w: i32, h: i32, scale: f64, want_w: f64, own: Option<(
     let fits = |f: f64| {
         let (pw, ph) = (px(nat_w * f), px(42.0 * f));
         let x0 = x1 - pw;
-        x0 >= px(8.0) && y0 + ph <= h && (x0..x1).all(|x| down[(y0 * w + x) as usize] as i32 >= ph)
+        x0 >= px(8.0) && y0 + ph + px(BOTTOM_DIP) <= h && (x0..x1).all(|x| down[(y0 * w + x) as usize] as i32 >= ph)
     };
     let mut f = F_MAX;
     while f >= F_MIN && !fits(f) {
@@ -300,7 +300,7 @@ pub fn slot_from_rects(rects: &[RECT], w: i32, h: i32, scale: f64, want_w: f64) 
     let fits = |f: f64| {
         let (pw, ph) = (px(nat_w * f), px(42.0 * f));
         let x0 = x1 - pw;
-        x0 >= px(8.0) && y0 + ph <= h && !rects.iter().any(|r| r.left - gx < x1 && r.right + gx > x0 && r.top < y0 + ph + gy && r.bottom > y0)
+        x0 >= px(8.0) && y0 + ph + px(BOTTOM_DIP) <= h && !rects.iter().any(|r| r.left - gx < x1 && r.right + gx > x0 && r.top < y0 + ph + gy && r.bottom > y0)
     };
     // Größte passende Größe stufenlos (passt f, passt auch jedes kleinere).
     if !fits(F_MIN) {
@@ -330,6 +330,9 @@ pub const F_MAX: f64 = 1.6;
 pub const CAPTION_DIP: f64 = 138.0;
 pub const RIGHT_GAP_DIP: f64 = 12.0;
 pub const TOP_DIP: f64 = 4.0;
+/// Freier Streifen unter dem Player bis zur Seite, so breit wie oben über der Karte
+/// (TOP_DIP + 2 DIP Rand im Fenster).
+pub const BOTTOM_DIP: f64 = 6.0;
 
 /// Natürliche Breite des Players oben (bei f = 1) in DIP.
 pub fn nat_width(want_w: f64) -> f64 {
