@@ -247,6 +247,9 @@ pub struct Dock {
     top_resize_at: Option<Instant>,
     /// Angezeigte Größe oben; läuft weich auf `slot.f` zu.
     f_anim: f64,
+    /// Bildquelle für die Messung oben (wird einmal festgelegt), Anzahl gleicher neuer Messungen.
+    top_source: detect::Source,
+    top_hits: u32,
     /// Player sitzt gerade oben (Tastenreihe oben, klappt nach unten auf).
     top: bool,
     pub status: &'static str,
@@ -304,6 +307,8 @@ impl Dock {
             top_pending: None,
             top_resize_at: None,
             f_anim: 1.0,
+            top_source: detect::Source::Unknown,
+            top_hits: 0,
             top: false,
             status: crate::t("noch nicht erkannt", "not detected yet"),
             surf: Surface::new(),
@@ -645,6 +650,7 @@ impl Dock {
             self.top_dirty = true;
             self.top_resized = true;
             self.top_resize_at = Some(Instant::now());
+            crate::log(&format!("Inhalt {key:?}{}", if entered { " (Modus oben)" } else { "" }));
         }
         // Beim Wechsel in den Modus sofort suchen. Während das Fenster gezogen wird, nicht
         // (Player hängt fest an der Ecke und läuft mit); danach im Takt.
@@ -659,43 +665,61 @@ impl Dock {
         let r = win::frame_bounds(t);
         let own = self.shown.then_some(self.last_rect);
         let mut buf = std::mem::take(&mut self.pixbuf);
-        let slot = detect::top_slot(t, r, r.top + self.content_top, win::dpi_scale(t), s.width, own, &mut buf);
+        let m = detect::top_slot(t, r, r.top + self.content_top, win::dpi_scale(t), s.width, own, &mut self.top_source, &mut buf);
         self.pixbuf = buf;
         self.top_scan_at = Some(Instant::now());
         self.top_dirty = false;
+        let resized = std::mem::take(&mut self.top_resized);
+        let slot = match m {
+            detect::Measure::Done(sl) => sl,
+            detect::Measure::Failed => {
+                crate::log(&format!("scan {:?}: fehlgeschlagen, bleibt {:?}", self.top_source, self.slot));
+                return false;
+            }
+        };
         self.status = if slot.is_some() {
             crate::t("Tabs oben, freier Platz gefunden", "tabs on top, free spot found")
         } else {
             crate::t("Tabs oben, kein freier Platz", "tabs on top, no free spot")
         };
-        // Beruhigung: kleine Messschwankungen (Rauschen, Hover-Effekte) zählen als „gleich“,
-        // echte Änderungen gelten erst, wenn zwei Messungen hintereinander dasselbe sagen.
-        // Nach einer Größenänderung des Fensters sofort übernehmen.
+        // Beruhigung: kleine Messschwankungen zählen als „gleich“. Größer werden nur bei deutlich
+        // mehr Platz (Hysterese). Echte Änderungen gelten erst nach drei gleichen Messungen
+        // hintereinander; nach einer Größenänderung des Fensters sofort.
         let near = |a: Option<detect::Slot>, b: Option<detect::Slot>| match (a, b) {
             (None, None) => true,
-            (Some(a), Some(b)) => (a.f - b.f).abs() < 0.05 && a.y == b.y && a.xr == b.xr,
+            (Some(a), Some(b)) => (a.xr - b.xr).abs() <= 6 && (a.y - b.y).abs() <= 3 && (b.f - a.f) < 0.12 && (a.f - b.f) < 0.05,
             _ => false,
         };
-        let resized = std::mem::take(&mut self.top_resized);
-        if near(slot, self.slot) && !resized {
+        let cur = self.slot;
+        let verdict;
+        if !resized && near(cur, slot) {
             self.top_pending = None;
-            return false;
-        }
-        if !resized && self.slot.is_some() {
+            self.top_hits = 0;
+            verdict = "gleich";
+        } else if !resized && cur.is_some() {
             match self.top_pending {
-                Some(p) if near(p, slot) => {}
+                Some(p) if near(p, slot) || near(slot, p) => self.top_hits += 1,
                 _ => {
                     self.top_pending = Some(slot);
-                    return false;
+                    self.top_hits = 1;
                 }
             }
+            verdict = if self.top_hits >= 3 { "übernommen" } else { "wartet" };
+        } else {
+            verdict = if resized { "übernommen (Größe)" } else { "übernommen (neu)" };
+            self.top_hits = 3;
+        }
+        crate::log(&format!("scan {:?}: {:?} -> {verdict} (aktuell {:?})", self.top_source, slot, cur));
+        if self.top_hits < 3 || verdict == "gleich" {
+            return false;
         }
         self.top_pending = None;
-        if slot == self.slot {
+        self.top_hits = 0;
+        if slot == cur {
             return false;
         }
         // Größe weich nachführen; beim ersten Erscheinen gleich in der richtigen Größe.
-        match (self.slot, slot) {
+        match (cur, slot) {
             (Some(_), Some(_)) if self.shown => crate::start_anim(),
             (_, Some(n)) => self.f_anim = n.f,
             _ => {}

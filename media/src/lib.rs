@@ -394,3 +394,28 @@ pub fn diagnose(dir: &std::path::Path) -> String {
     tracker::stop();
     log
 }
+
+// ------------------------------------------------------------------ Protokoll (Fehlersuche)
+
+static LOG: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// Protokoll der Platzsuche oben einschalten (`Zenium.exe --log`): Datei neben der exe.
+pub fn enable_log(path: &std::path::Path) {
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut l) = LOG.lock() {
+            *l = Some(f);
+        }
+    }
+    log("--- Protokoll gestartet");
+}
+
+pub(crate) fn log(msg: &str) {
+    use std::io::Write;
+    if let Ok(mut l) = LOG.lock() {
+        if let Some(f) = l.as_mut() {
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 86_400_000).unwrap_or(0);
+            let (h, m, s, x) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
+            let _ = writeln!(f, "{h:02}:{m:02}:{s:02}.{x:03} UTC  {msg}");
+        }
+    }
+}

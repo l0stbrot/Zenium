@@ -105,23 +105,45 @@ fn print_top(top: HWND, frame: RECT, w: i32, h: i32, buf: &mut Vec<u32>) -> bool
 /// `own`: eigenes Player-Fenster (Bildschirmpixel), falls es bei der Bildschirmaufnahme mit im Bild ist.
 /// Heliums eigenes Bild (PrintWindow); nur wenn das nicht geht, die Bildschirmaufnahme.
 #[allow(clippy::too_many_arguments)]
-pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f64, own: Option<RECT>, buf: &mut Vec<u32>) -> Option<Slot> {
+pub fn top_slot(top: HWND, frame: RECT, content_top: i32, scale: f64, want_w: f64, own: Option<RECT>, source: &mut Source, buf: &mut Vec<u32>) -> Measure {
     let px = |dip: f64| (dip * scale).round() as i32;
     let w = (frame.right - frame.left).min(5000);
     let h = (content_top - frame.top).min(px(240.0));
     if w < px(300.0) || h < px(24.0) {
-        return None;
+        return Measure::Done(None);
     }
-    // Liefert Helium ein Bild, gilt nur dessen Ergebnis. Ein Wechsel zwischen beiden Quellen
-    // (andere Farben, Glas nur in der Aufnahme) ließe den Player sonst hin und her springen.
-    if print_top(top, frame, w, h, buf) {
-        return find_slot(buf, w, h, scale, want_w, None, false);
+    // Einmal entschieden, bleibt die Quelle fest: ein Wechsel zwischen Heliums eigenem Bild und der
+    // Bildschirmaufnahme (andere Farben, Glas nur in der Aufnahme) ließe den Player springen.
+    // Schlägt die gewählte Quelle einmal fehl, gilt die Messung als ausgefallen (nichts ändern).
+    if *source != Source::Screen {
+        if print_top(top, frame, w, h, buf) {
+            *source = Source::Print;
+            return Measure::Done(find_slot(buf, w, h, scale, want_w, None, false));
+        }
+        if *source == Source::Print {
+            return Measure::Failed;
+        }
+        *source = Source::Screen;
     }
     if !capture(frame.left, frame.top, w, h, buf) {
-        return None;
+        return Measure::Failed;
     }
     let own = own.map(|r| (r.left - frame.left, r.top - frame.top, r.right - frame.left, r.bottom - frame.top));
-    find_slot(buf, w, h, scale, want_w, own, true)
+    Measure::Done(find_slot(buf, w, h, scale, want_w, own, true))
+}
+
+/// Woher das Bild der oberen Leisten kommt.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Source {
+    Unknown,
+    Print,
+    Screen,
+}
+
+/// Ergebnis einer Messung: Platz (oder keiner), oder die Messung ist ausgefallen.
+pub enum Measure {
+    Done(Option<Slot>),
+    Failed,
 }
 
 /// Auswertung eines Bildes der oberen Leisten (w x h, BGRA).
