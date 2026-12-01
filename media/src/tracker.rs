@@ -17,6 +17,12 @@ pub const WM_TRACK_UPDATE: u32 = WM_APP + 10;
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static NOTIFY: AtomicIsize = AtomicIsize::new(0);
 static PENDING: AtomicBool = AtomicBool::new(false);
+static FOREGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Hat seit der letzten Abfrage ein anderes Fenster den Fokus bekommen?
+pub fn take_foreground_changed() -> bool {
+    FOREGROUND.swap(false, Ordering::Relaxed)
+}
 
 thread_local! {
     static PIDS: RefCell<HashMap<u32, bool>> = RefCell::new(HashMap::new());
@@ -156,6 +162,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, id_object
             }
         }
         EVENT_SYSTEM_FOREGROUND => {
+            FOREGROUND.store(true, Ordering::Relaxed);
             // Wechselt der Nutzer in ein anderes Helium-Fenster, wandert der Player mit.
             if h != t && is_main(h) {
                 set_target(h);

@@ -241,8 +241,14 @@ unsafe fn group(f: &ID2D1Factory, parts: &[ID2D1Geometry]) -> windows::core::Res
 
 /// Bitmap + Direct2D-Ziel für ein Fenster. Wird nur bei Größenänderung neu angelegt.
 pub struct Surface {
+    /// Genutzte Größe (was auf den Bildschirm kommt).
     pub w: i32,
     pub h: i32,
+    /// Angelegte Größe (mit Reserve, damit kleine Größenänderungen nichts neu anlegen).
+    cap_w: i32,
+    cap_h: i32,
+    /// Bilder (Cover), schon für dieses Ziel hochgeladen. Gilt nur, solange `rt` lebt.
+    images: std::cell::RefCell<Vec<(std::sync::Arc<dyn std::any::Any + Send + Sync>, ID2D1Bitmap)>>,
     dc: HDC,
     dib: HBITMAP,
     old: HGDIOBJ,
@@ -252,17 +258,24 @@ pub struct Surface {
 
 impl Surface {
     pub fn new() -> Surface {
-        Surface { w: 0, h: 0, dc: HDC::default(), dib: HBITMAP::default(), old: HGDIOBJ::default(), bits: std::ptr::null_mut(), rt: None }
+        Surface { w: 0, h: 0, cap_w: 0, cap_h: 0, images: Default::default(), dc: HDC::default(), dib: HBITMAP::default(), old: HGDIOBJ::default(), bits: std::ptr::null_mut(), rt: None }
     }
 
     fn ensure(&mut self, g: &Gfx, w: i32, h: i32) -> windows::core::Result<()> {
-        if self.rt.is_some() && w == self.w && h == self.h {
+        // Passt in die vorhandene Fläche (und die ist nicht viel zu groß): weiterverwenden.
+        // Beim Ziehen und Animieren ändert sich die Größe in jedem Bild; neu anlegen kostet dann mehr
+        // als das Zeichnen selbst.
+        let slack = 160;
+        if self.rt.is_some() && w <= self.cap_w && h <= self.cap_h && self.cap_w - w <= slack && self.cap_h - h <= slack {
+            self.w = w;
+            self.h = h;
             return Ok(());
         }
         self.free();
+        let (cw, ch) = (((w + 63) / 64) * 64 + 64, ((h + 31) / 32) * 32 + 32);
         unsafe {
             self.dc = CreateCompatibleDC(None);
-            let (dib, bits) = new_dib(w, h)?;
+            let (dib, bits) = new_dib(cw, ch)?;
             self.dib = dib;
             self.bits = bits;
             self.old = SelectObject(self.dc, self.dib);
@@ -275,9 +288,11 @@ impl Surface {
                 minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
             };
             let rt = g.d2d.CreateDCRenderTarget(&props)?;
-            rt.BindDC(self.dc, &RECT { left: 0, top: 0, right: w, bottom: h })?;
+            rt.BindDC(self.dc, &RECT { left: 0, top: 0, right: cw, bottom: ch })?;
             self.rt = Some(rt);
         }
+        self.cap_w = cw;
+        self.cap_h = ch;
         self.w = w;
         self.h = h;
         Ok(())
@@ -291,7 +306,7 @@ impl Surface {
             rt.BeginDraw();
             rt.Clear(Some(&Col(0.0, 0.0, 0.0, 0.0).d2()));
             rt.SetTransform(&Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: 0.0, M32: 0.0 });
-            let p = Painter { rt: rt.clone().into(), g, scale };
+            let p = Painter { rt: rt.clone().into(), g, scale, images: Some(&self.images) };
             f(&p);
             let r = rt.EndDraw(None, None);
             if r.is_err() {
@@ -317,6 +332,9 @@ impl Surface {
 
     fn free(&mut self) {
         self.rt = None;
+        self.images.borrow_mut().clear();
+        self.cap_w = 0;
+        self.cap_h = 0;
         unsafe {
             if !self.dc.is_invalid() {
                 SelectObject(self.dc, self.old);
@@ -332,12 +350,14 @@ impl Surface {
 #[cfg(feature = "preview")]
 impl Surface {
     pub fn dump(&self, path: &str) {
-        let n = (self.w * self.h * 4) as usize;
-        let px = unsafe { std::slice::from_raw_parts(self.bits as *const u8, n) };
-        let mut out = Vec::with_capacity(n + 8);
+        let all = unsafe { std::slice::from_raw_parts(self.bits as *const u8, (self.cap_w * self.cap_h * 4) as usize) };
+        let mut out = Vec::new();
         out.extend_from_slice(&(self.w as u32).to_le_bytes());
         out.extend_from_slice(&(self.h as u32).to_le_bytes());
-        out.extend_from_slice(px);
+        for y in 0..self.h {
+            let o = (y * self.cap_w * 4) as usize;
+            out.extend_from_slice(&all[o..o + (self.w * 4) as usize]);
+        }
         let _ = std::fs::write(path, out);
     }
 }
@@ -371,6 +391,7 @@ pub struct Painter<'a> {
     rt: ID2D1RenderTarget,
     pub g: &'a Gfx,
     pub scale: f32,
+    images: Option<&'a std::cell::RefCell<Vec<(std::sync::Arc<dyn std::any::Any + Send + Sync>, ID2D1Bitmap)>>>,
 }
 
 impl Painter<'_> {
@@ -432,14 +453,31 @@ impl Painter<'_> {
     }
 
     /// Bild (z. B. Cover) abgerundet und zugeschnitten ("füllen") in r zeichnen.
-    pub fn image_round(&self, px: &[u8], iw: u32, ih: u32, r: D2D_RECT_F, rad: f32, opacity: f32) {
+    /// `key`: Besitzer der Pixel (z. B. das Cover); dasselbe Bild wird nur einmal hochgeladen.
+    pub fn image_round(&self, key: &std::sync::Arc<dyn std::any::Any + Send + Sync>, px: &[u8], iw: u32, ih: u32, r: D2D_RECT_F, rad: f32, opacity: f32) {
         unsafe {
-            let props = D2D1_BITMAP_PROPERTIES {
-                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-                dpiX: 96.0,
-                dpiY: 96.0,
+            let cached = self.images.and_then(|c| c.borrow().iter().find(|e| std::sync::Arc::ptr_eq(&e.0, key)).map(|e| e.1.clone()));
+            let bmp = match cached {
+                Some(b) => b,
+                None => {
+                    let props = D2D1_BITMAP_PROPERTIES {
+                        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                        dpiX: 96.0,
+                        dpiY: 96.0,
+                    };
+                    let Ok(b) = self.rt.CreateBitmap(D2D_SIZE_U { width: iw, height: ih }, Some(px.as_ptr() as *const c_void), iw * 4, &props) else { return };
+                    if let Some(c) = self.images {
+                        let mut c = c.borrow_mut();
+                        // Nur wenige behalten (aktuelles Cover + Medien-Tabs); das Arc hält die Pixel
+                        // am Leben, damit kein anderes Bild dieselbe Adresse bekommt.
+                        if c.len() >= 6 {
+                            c.remove(0);
+                        }
+                        c.push((key.clone(), b.clone()));
+                    }
+                    b
+                }
             };
-            let Ok(bmp) = self.rt.CreateBitmap(D2D_SIZE_U { width: iw, height: ih }, Some(px.as_ptr() as *const c_void), iw * 4, &props) else { return };
             let Ok(brush) = self.rt.CreateBitmapBrush(&bmp, None, None) else { return };
             brush.SetOpacity(opacity);
             let (rw, rh) = (r.right - r.left, r.bottom - r.top);

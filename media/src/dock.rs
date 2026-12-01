@@ -406,6 +406,9 @@ impl Dock {
         self.light = true;
         self.update(s, g);
         self.light = false;
+        if tracker::take_foreground_changed() {
+            self.sample_color(s, g);
+        }
     }
 
     pub fn media_changed(&mut self, s: &Settings, m: &Media, g: &Gfx) {
@@ -431,7 +434,9 @@ impl Dock {
         let top_mode = s.auto_width && self.side == Side::Top;
         // Tabs oben: Tabs und Knöpfe im Hintergrund über die Bedienungshilfe lesen lassen. Neu
         // gesucht wird, wenn sich Fenster oder Layout ändern (und bei Tab dazu/weg).
-        crate::tabs::request((visible && s.enabled && top_mode).then(|| (t, win::frame_bounds(t), self.content_top)));
+        // Nur solange der Player überhaupt zu sehen sein soll (sonst bleibt auch Helium unbehelligt).
+        let would_show = s.enabled && visible && (self.edit || !s.hide_when_no_media || self.snap.state.is_some());
+        crate::tabs::request((would_show && top_mode).then(|| (t, win::frame_bounds(t), self.content_top)));
         // Mit Tabs aus der Bedienungshilfe sofort (auch während des Ziehens) neu rechnen; kostet nichts.
         if visible && top_mode && self.top_source == detect::Source::Uia {
             self.scan_top(s, t);
@@ -647,7 +652,9 @@ impl Dock {
             tracker::refresh();
             self.update(s, g);
         }
-        if self.shown && s.match_bar_color && self.countdown % 3 == 0 {
+        // Leistenfarbe selten nachprüfen (Pixel vom Bildschirm lesen ist langsam); bei
+        // Fensterwechsel (aktiv/inaktiv ändert die Farbe) sofort, siehe `follow`.
+        if self.shown && s.match_bar_color && self.countdown % 12 == 0 {
             self.sample_color(s, g);
         }
         if self.countdown % 2 == 0 {
@@ -657,7 +664,9 @@ impl Dock {
             self.detect_top(s, g);
         }
         let playing = self.snap.state.as_ref().map(|x| x.playing).unwrap_or(false);
-        if self.shown && playing {
+        // Fortschritt nur neu zeichnen, wenn er zu sehen ist (eingeklappt im Kompakt-Modus nicht).
+        let progress_visible = !(self.compact_on && self.expand <= 0.0);
+        if self.shown && playing && progress_visible {
             self.render(s, g); // Fortschritt
             250
         } else {
@@ -719,6 +728,10 @@ impl Dock {
         let mut buf = std::mem::take(&mut self.pixbuf);
         let m = detect::top_slot(t, r, r.top + self.content_top, win::dpi_scale(t), s.width, own, &mut self.top_source, &mut buf);
         self.pixbuf = buf;
+        // Tabs aus der Bedienungshilfe brauchen kein Bild: Puffer (bis einige MB) freigeben.
+        if self.top_source == detect::Source::Uia && self.pixbuf.capacity() > 0 {
+            self.pixbuf = Vec::new();
+        }
         self.top_scan_at = Some(Instant::now());
         self.top_dirty = false;
         let resized = std::mem::take(&mut self.top_resized);
@@ -1330,7 +1343,10 @@ fn done_rect(w: f32, h: f32) -> D2D_RECT_F {
 /// Cover oder Platzhalter.
 fn cover_or_bars(p: &Painter, pal: &Pal, c: Option<&Arc<Cover>>, r: D2D_RECT_F, rad: f32, op: f32) {
     match c {
-        Some(c) => p.image_round(&c.px, c.w, c.h, r, rad, op),
+        Some(c) => {
+            let key: Arc<dyn std::any::Any + Send + Sync> = c.clone();
+            p.image_round(&key, &c.px, c.w, c.h, r, rad, op)
+        }
         None => {
             let s = (r.right - r.left) * 0.45;
             p.fill_round(r, rad, pal.hover.a(op));

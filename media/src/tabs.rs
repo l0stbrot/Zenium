@@ -207,15 +207,8 @@ fn worker() {
                     if s.want.is_some() && (s.poke || follow > 0) {
                         break;
                     }
-                    let wait = if s.want.is_none() {
-                        Duration::from_secs(5)
-                    } else {
-                        Duration::from_millis(5000).saturating_sub(last_run.elapsed())
-                    };
-                    if s.want.is_some() && wait.is_zero() {
-                        break;
-                    }
-                    s = WAKE.wait_timeout(s, wait.max(Duration::from_millis(1))).unwrap().0;
+                    // Nur auf Anlass (Fenster, Layout, Tab-Ereignis); kein regelmäßiges Nachsehen.
+                    s = WAKE.wait(s).unwrap();
                 }
                 // Fenster wird gerade in der Größe gezogen: erst danach suchen (bis dahin rechnet
                 // der Player mit den letzten Tabs weiter, ohne Sprünge).
