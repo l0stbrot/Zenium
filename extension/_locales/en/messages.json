@@ -1,0 +1,32 @@
+{
+  "extName": {
+    "message": "Tab Manager & Start Page"
+  },
+  "extShortName": {
+    "message": "Tab Manager"
+  },
+  "extDescription": {
+    "message": "Pinned tabs jump back to their start URL when closed, tabs are sorted by domain category, and the start page is freely customizable: background, clock, search, bookmarks bar, quick access, recent searches, notes. Plus picture-in-picture for videos."
+  },
+  "actionTitle": {
+    "message": "Tab Manager"
+  },
+  "cmdSort": {
+    "message": "Sort the tabs in the current window now"
+  },
+  "cmdReset": {
+    "message": "Reset the active pinned tab to its start URL"
+  },
+  "cmdResetAll": {
+    "message": "Reset all pinned tabs to their start URL"
+  },
+  "cmdSetHome": {
+    "message": "Set the pinned tab's current URL as its new start URL"
+  },
+  "cmdClose": {
+    "message": "Really close the pinned tab (no restore)"
+  },
+  "cmdPip": {
+    "message": "Toggle picture-in-picture for the video in the current tab"
+  }
+}

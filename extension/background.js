@@ -6,6 +6,7 @@
 // unabhängig davon, ob die Tab-Leiste oben oder in einer Seitenleiste (vertikale Tabs) dargestellt wird.
 
 import { getSettings, parseCategories, categorize, siteName } from './shared.js';
+import { getLang, applyLang } from './i18n.js';
 import { togglePip, syncPipMenu, onPipMenuClick, syncPipAuto } from './pip.js';
 
 const NO_GROUP = -1; // chrome.tabGroups.TAB_GROUP_ID_NONE
@@ -129,7 +130,7 @@ let initPromise = null;
 function ensureInit() {
   if (!initPromise) {
     initPromise = initPins().catch((e) => {
-      console.warn('Pins konnten nicht zugeordnet werden:', e);
+      console.warn('Could not assign pins:', e);
       initPromise = null;
     });
   }
@@ -183,7 +184,7 @@ async function initPins() {
         rec.url = rec.home;
         resetCount++;
       } catch (e) {
-        console.warn('Zurücksetzen beim Start fehlgeschlagen:', e);
+        console.warn('Reset at startup failed:', e);
       }
     }
   }
@@ -246,7 +247,7 @@ async function restorePinned(windowId, list, pins) {
       index++;
       count++;
     } catch (e) {
-      console.warn('Gepinnten Tab wiederherstellen fehlgeschlagen:', e);
+      console.warn('Restoring pinned tab failed:', e);
     }
   }
   return count;
@@ -362,7 +363,7 @@ async function resetAllPinned() {
       await chrome.tabs.update(Number(id), { url: r.home });
       count++;
     } catch (e) {
-      console.warn('Zurücksetzen fehlgeschlagen:', e);
+      console.warn('Reset failed:', e);
     }
   }
   return { ok: true, count, total: Object.keys(pins).length };
@@ -597,7 +598,7 @@ async function sortWindow(windowId) {
   try {
     return await doSort(windowId);
   } catch (e) {
-    console.warn('Sortieren fehlgeschlagen:', e);
+    console.warn('Sorting failed:', e);
     return { ok: false, reason: 'error', error: String(e && e.message ? e.message : e) };
   } finally {
     sortingWindows.delete(windowId);
@@ -771,7 +772,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command !== 'toggle-pip') return;
   (async () => {
     const settings = await getSettings();
-    if (!settings.features.pip) return flash('aus');
+    if (!settings.features.pip) return flash(getLang() === 'de' ? 'aus' : 'off');
     if (!tab) [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (!tab || tab.id == null) return;
     const r = await togglePip(tab.id);
@@ -794,6 +795,12 @@ chrome.runtime.onStartup.addListener(() => syncPip().catch((e) => console.warn(e
 chrome.permissions.onAdded.addListener(() => syncPip().catch((e) => console.warn(e)));
 chrome.permissions.onRemoved.addListener(() => syncPip().catch((e) => console.warn(e)));
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.lang) {
+    // Menütitel neu in der gewählten Sprache anlegen
+    applyLang(changes.lang.newValue);
+    syncPip().catch((e) => console.warn(e));
+    return;
+  }
   if (area !== 'local' || !changes.settings) return;
   const a = (changes.settings.oldValue || {}).features || {};
   const b = (changes.settings.newValue || {}).features || {};

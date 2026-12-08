@@ -1,4 +1,5 @@
-import { getSettings, patchSettings, mergeSettings, DEFAULT_CATEGORIES, parseCategories, applyAccent } from './shared.js';
+import { getSettings, patchSettings, mergeSettings, defaultCategories, parseCategories, applyAccent, setLanguage } from './shared.js';
+import { getLang } from './i18n.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -117,8 +118,8 @@ $('#f-pipAuto').addEventListener('change', async (e) => {
 // ------------------------------------------------------------------ Kategorien & Sortieren
 
 $('#cats-reset').addEventListener('click', () => {
-  setLocal('sort.categories', DEFAULT_CATEGORIES);
-  queueSave('sort.categories', DEFAULT_CATEGORIES);
+  setLocal('sort.categories', defaultCategories());
+  queueSave('sort.categories', defaultCategories());
   bindAll();
 });
 
@@ -232,8 +233,17 @@ $('#pins-reset-all').addEventListener('click', async () => {
 
 // ------------------------------------------------------------------ Start
 
+// ------------------------------------------------------------------ Sprache
+
+$('#lang-select').value = getLang();
+$('#lang-select').addEventListener('change', async (e) => {
+  await flushSaves();
+  await setLanguage(e.target.value); // die Seite lädt sich danach selbst neu
+});
+
 async function init() {
   settings = await getSettings();
+  $('#lang-select').value = getLang();
   applyAccent(settings.page.accent);
   initNav();
   bindAll();

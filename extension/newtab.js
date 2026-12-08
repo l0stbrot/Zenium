@@ -1,6 +1,7 @@
 // Startseite: rendert Hintergrund und Elemente, Bearbeiten-Modus mit Drag & Drop.
 
-import { getSettings, mergeSettings, DEFAULT_SETTINGS, SEARCH_ENGINES, fontCss, setPath, clone, onAccent } from './shared.js';
+import { getSettings, mergeSettings, defaultSettings, DEFAULT_SETTINGS, SEARCH_ENGINES, fontCss, setPath, onAccent } from './shared.js';
+import { t as tx, getLang } from './i18n.js';
 import { WIDGETS, WIDGET_ORDER, h, icon, clamp, closeMenus, menusOpen } from './widgets.js';
 import { createPanel } from './panel.js';
 import {
@@ -835,7 +836,7 @@ async function loadBookmarks() {
   const folders = [];
   const walk = (n, depth) => {
     byId.set(n.id, n);
-    if (!n.url && n !== tree) folders.push({ id: n.id, title: n.title || '(ohne Name)', depth });
+    if (!n.url && n !== tree) folders.push({ id: n.id, title: n.title || tx('(ohne Name)'), depth });
     for (const c of n.children || []) walk(c, n === tree ? 0 : depth + 1);
   };
   walk(tree, 0);
@@ -917,7 +918,8 @@ const panelApi = {
     updateMany(entries);
   },
   resetAll() {
-    for (const key of ['page', 'background', 'widgets']) state.settings[key] = clone(DEFAULT_SETTINGS[key]);
+    const fresh = defaultSettings();
+    for (const key of ['page', 'background', 'widgets']) state.settings[key] = fresh[key];
     select(null);
     renderAll(true);
     panel.refresh();
@@ -935,7 +937,7 @@ const panelApi = {
       bgImage: bgImage || ''
     };
     const day = new Date().toISOString().slice(0, 10);
-    download(`startseite-sicherung-${day}.json`, JSON.stringify(data, null, 2));
+    download(`${getLang() === 'de' ? 'startseite-sicherung' : 'start-page-backup'}-${day}.json`, JSON.stringify(data, null, 2));
   },
   async importData(obj) {
     if (!obj || typeof obj !== 'object' || typeof obj.settings !== 'object') throw new Error('invalid');

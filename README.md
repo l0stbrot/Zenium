@@ -70,8 +70,8 @@ Both modes use the same color-key method, so they have the same limits (see belo
 
 ## Start page extension (optional)
 
-The folder [`extension/`](extension/) contains *Tab-Manager & Startseite*, a Manifest V3 extension for Helium
-(German UI): a customizable start page (background, clock, search, bookmarks, shortcuts, notes), pinned tabs
+The folder [`extension/`](extension/) contains *Tab Manager & Start Page*, a Manifest V3 extension for Helium
+(English or German UI): a customizable start page (background, clock, search, bookmarks, shortcuts, notes), pinned tabs
 that return to their start URL, tab sorting by category and picture-in-picture. Its background type
 *Durchsichtig (mit Zenium-Glas)* fills the page with the tab bar color so Zenium turns it into glass, and its
 title carries the start page marker described below. Install: `helium://extensions` → Developer mode →

@@ -1,5 +1,6 @@
 import { getSettings, patchSettings, saveSettings, WIDGET_LABELS, applyAccent } from './shared.js';
 import { togglePip } from './pip.js';
+import { t as tx } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
@@ -54,7 +55,7 @@ async function init() {
       s.widgets[id].enabled = !s.widgets[id].enabled;
       await saveSettings(s);
       chip.setAttribute('aria-pressed', String(s.widgets[id].enabled));
-      say(`${label} ${s.widgets[id].enabled ? 'eingeblendet' : 'ausgeblendet'}`, 'ok');
+      say(`${tx(label)} ${s.widgets[id].enabled ? 'eingeblendet' : 'ausgeblendet'}`, 'ok');
     });
     chips.append(chip);
   }

@@ -409,7 +409,7 @@ function makeControl(spec, api) {
     };
   }
 
-  throw new Error('Unbekanntes Bedienelement: ' + spec.kind);
+  throw new Error('Unknown control: ' + spec.kind);
 }
 
 // ---------------------------------------------------------------- Sonderelemente

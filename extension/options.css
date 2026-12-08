@@ -143,3 +143,5 @@ code {
   .grid3, .grid2 { grid-template-columns: 1fr; }
   .pin-row { grid-template-columns: 1fr; }
 }
+html[lang="en"] .opt .switch .track::before { content: "Off"; }
+html[lang="en"] .opt .switch input:checked + .track::before { content: "On"; }
