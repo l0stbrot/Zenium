@@ -6,8 +6,8 @@ and it does not change any Helium files.
 It adds two features in one lightweight process (about 0.8 MB, Rust, no runtime needed):
 
 - **Glass tab bar:** makes Helium's tab bar see-through with an acrylic (frosted) or clear glass effect.
-- **Glass only on the start page (optional):** Helium stays fully opaque on normal websites and shows the
-  glass only while a window shows your start page (see *Start page only* below).
+- **Page glass only on the start page (optional):** on normal websites the page area stays opaque while the
+  tab bar and the frame around the page keep the glass (see *Start page only* below).
 - **Media player:** a compact player with cover art, play/pause, previous/next, ±10 seconds and volume.
   It expands when you hover over it. The tab layout is detected automatically: with vertical tabs it sits
   at the bottom of the tab bar (left or right), with Classic, Dynamic or Compact tabs it is pinned to
@@ -79,15 +79,19 @@ title carries the start page marker described below. Install: `helium://extensio
 
 ## Start page only
 
-*Glass > Only on the start page* (new in 1.5) shows the glass only while the active tab is your start page.
+*Glass > Only on the start page* (new in 1.5) keeps the glass in the page area only while the active tab is your
+start page. On other pages an opaque layer in the tab bar color sits behind exactly the visible web contents
+(Chromium's `Chrome_RenderWidgetHostHWND` child windows, rounded by 8 DIP like Helium's content corners), so
+the tab bar and the frame around the page stay glass in every Helium layout (classic, dynamic, vertical,
+compact), also with split view, side panel or docked DevTools.
 Zenium recognizes the start page by two invisible characters at the end of its page title:
 U+2063 U+2060 (in HTML: `<title>New Tab&#x2063;&#x2060;</title>`). Chromium copies the tab title into the
 window title, so Zenium sees the change the moment you switch tabs, without screen capture or a connection
-to the page. Glass turns on at once; turning it off waits about 70 ms, so the start page never flashes
+to the page. Glass in the page turns on at once; covering waits about 70 ms, so the start page never flashes
 opaque while the next page is still being drawn. In Windhawk mode the mod does the same inside Helium.
 
 Any new-tab page can use this: add the two characters to its `<title>`. Pages without them stay opaque.
-A window with a custom name (*Name window…*) never shows the glass in this mode, because its title no
+A window with a custom name (*Name window…*) never shows page glass in this mode, because its title no
 longer follows the tab.
 
 ## How it works (short)

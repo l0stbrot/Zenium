@@ -590,7 +590,7 @@ fn page_glass(p: &mut Painter, v: &zenium_glass::View) -> f32 {
     let r = p.card(y, ROW, Some(I_GLASS), t("Glas-Effekt", "Glass effect"), t("Macht die Tableiste von Helium durchsichtig", "Makes Helium's tab bar see-through"), CW - 200.0);
     p.toggle(W_G_ENABLE, r, cfg.enabled);
     y += ROW + GAP;
-    let r = p.card(y, ROW, Some(I_EYE), t("Nur auf der Startseite", "Only on the start page"), t("Glas nur bei der Startseite der Tab-Manager-Erweiterung", "Glass only on the Tab Manager extension's start page"), CW - 200.0);
+    let r = p.card(y, ROW, Some(I_EYE), t("Nur auf der Startseite", "Only on the start page"), t("Seitenbereich nur dort Glas, Tableiste und Rand immer", "Page area only there, tab bar and frame always"), CW - 200.0);
     p.toggle(W_G_START_ONLY, r, cfg.start_only);
     y += ROW + GAP;
     let r = p.card(y, ROW, Some(I_SETTINGS), t("Modus", "Mode"), t("Wie das Glas angelegt wird", "How the glass is applied"), CW - 320.0);

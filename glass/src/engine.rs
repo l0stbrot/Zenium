@@ -22,17 +22,18 @@ pub struct Status {
 #[derive(Default)]
 pub struct Engine {
     orig_ex: HashMap<isize, isize>,
-    /// Fenster -> (gesetzte Schlüsselfarbe, Löcher an = Farbschlüssel aktiv)
-    applied: HashMap<isize, (u32, bool)>,
-    /// „Nur Startseite“: Ausschalten wartet kurz (siehe `OFF_DELAY_MS`).
+    applied: HashMap<isize, u32>,
+    /// „Nur Startseite“: Fenster -> Glas im Seitenbereich gerade sichtbar (Abdeckung aus).
+    page: HashMap<isize, bool>,
+    /// Ausschalten des Glases im Seitenbereich wartet kurz (siehe `OFF_DELAY_MS`).
     pub off_pending: bool,
 }
 
-/// Verzögerung beim Ausschalten des Glases, wenn die Startseite verlassen wird.
-/// Einschalten passiert sofort. Hintergrund: Chromium setzt den Fenstertitel beim Tabwechsel,
-/// bevor die neue Seite gezeichnet ist. Sofortiges Ausschalten würde die Startseite noch einen
-/// Moment deckend (einfarbig) zeigen. Kurz warten heißt dagegen nur, dass die Tableiste einen
-/// Augenblick länger Glas ist, was kaum auffällt.
+/// Verzögerung, bevor der Seitenbereich beim Verlassen der Startseite deckend wird.
+/// Glas an passiert sofort. Hintergrund: Chromium setzt den Fenstertitel beim Tabwechsel,
+/// bevor die neue Seite gezeichnet ist. Sofort abdecken würde die Startseite noch einen
+/// Moment einfarbig zeigen. Kurz warten heißt dagegen nur, dass Stellen der neuen Seite in
+/// genau der Leistenfarbe einen Augenblick länger Glas sind, was praktisch nie auffällt.
 pub const OFF_DELAY_MS: u32 = 70;
 
 /// Ist im Fenster gerade die Startseite der Erweiterung aktiv? (Markierung im Fenstertitel)
@@ -65,8 +66,7 @@ impl Engine {
         let mut layers = Vec::with_capacity(wins.len());
         for h in &wins {
             if active && !backing::is_fullscreen(*h) {
-                let holes = self.holes_for(*h, cfg, false);
-                self.set_key(*h, key, holes);
+                self.set_key(*h, key);
                 layers.push(*h);
             } else {
                 self.restore(*h);
@@ -75,13 +75,23 @@ impl Engine {
         let alive: Vec<isize> = wins.iter().map(|h| h.0 as isize).collect();
         self.orig_ex.retain(|h, _| alive.contains(h));
         self.applied.retain(|h, _| alive.contains(h));
+        self.page.retain(|h, _| alive.contains(h));
         let pid = wins.first().map(|h| {
             let mut p = 0u32;
             unsafe { GetWindowThreadProcessId(*h, Some(&mut p)) };
             p
         });
         let watch: &[HWND] = if active { &wins } else { &[] };
-        backing::set_targets(&layers, watch, pid.unwrap_or(0), active && cfg.start_only);
+        let covers = active && cfg.start_only;
+        backing::set_targets(&layers, watch, pid.unwrap_or(0), covers);
+        if covers {
+            for h in &layers {
+                let g = self.page_glass(*h, cfg, false);
+                backing::set_cover(*h, !g);
+            }
+        } else {
+            self.page.clear();
+        }
         Status { windows: wins.len(), flag_ok, active, mod_found: false, wh_installed: false }
     }
 
@@ -100,63 +110,59 @@ impl Engine {
         Status { windows: wins.len(), flag_ok, active, mod_found, wh_installed: mod_found || windhawk_installed() }
     }
 
-    /// Sollen im Fenster Löcher (Farbschlüssel) sein? Ohne „Nur Startseite“ immer.
-    /// `now` = Ausschalten nicht mehr aufschieben (Zeitgeber abgelaufen).
-    fn holes_for(&mut self, h: HWND, cfg: &Config, now: bool) -> bool {
-        if !cfg.start_only || is_start_page(h) {
-            return true;
-        }
-        let had = self.applied.get(&(h.0 as isize)).map(|a| a.1) == Some(true);
-        if had && !now {
-            self.off_pending = true;
-            return true;
-        }
-        false
-    }
-
-    /// Fenstertitel hat sich geändert (Tabwechsel, Navigation): nur den Farbschlüssel dieses
-    /// Fensters umstellen. Ebenen bleiben, wie sie sind, daher ist das Umschalten nur eine
-    /// DWM-Eigenschaft und sofort sichtbar, ohne dass Helium neu zeichnen muss.
-    pub fn page_changed(&mut self, h: HWND, cfg: &Config) {
+    /// Soll der Seitenbereich Glas zeigen? Ohne „Nur Startseite“ immer, sonst nur auf der
+    /// Startseite. `now` = Abdecken nicht mehr aufschieben (Zeitgeber abgelaufen).
+    fn page_glass(&mut self, h: HWND, cfg: &Config, now: bool) -> bool {
         let id = h.0 as isize;
-        let Some(&(key, _)) = self.applied.get(&id) else { return };
-        let holes = self.holes_for(h, cfg, false);
-        self.set_key(h, key, holes);
+        let v = if !cfg.start_only || is_start_page(h) {
+            true
+        } else if !now && self.page.get(&id) == Some(&true) {
+            self.off_pending = true;
+            true
+        } else {
+            false
+        };
+        self.page.insert(id, v);
+        v
     }
 
-    /// Aufgeschobenes Ausschalten jetzt ausführen.
+    /// Fenstertitel hat sich geändert (Tabwechsel, Navigation): Abdeckung hinter der Seite
+    /// dieses Fensters ein- oder ausschalten. Farbschlüssel und Glas bleiben unverändert.
+    pub fn page_changed(&mut self, h: HWND, cfg: &Config) {
+        if !self.applied.contains_key(&(h.0 as isize)) {
+            return;
+        }
+        let g = self.page_glass(h, cfg, false);
+        backing::set_cover(h, !g);
+    }
+
+    /// Aufgeschobenes Abdecken jetzt ausführen.
     pub fn settle(&mut self, cfg: &Config) {
         self.off_pending = false;
-        let list: Vec<(isize, u32)> = self.applied.iter().map(|(h, a)| (*h, a.0)).collect();
-        for (id, key) in list {
+        let list: Vec<isize> = self.page.keys().copied().collect();
+        for id in list {
             let h = HWND(id as *mut _);
-            if unsafe { IsWindow(h).as_bool() } {
-                let holes = self.holes_for(h, cfg, true);
-                self.set_key(h, key, holes);
+            if unsafe { IsWindow(h).as_bool() } && self.applied.contains_key(&id) {
+                let g = self.page_glass(h, cfg, true);
+                backing::set_cover(h, !g);
             }
         }
     }
 
-    fn set_key(&mut self, h: HWND, key: u32, holes: bool) {
+    fn set_key(&mut self, h: HWND, key: u32) {
         let id = h.0 as isize;
         unsafe {
             let cur = GetWindowLongPtrW(h, GWL_EXSTYLE);
             self.orig_ex.entry(id).or_insert(cur);
             let layered = cur & WS_EX_LAYERED.0 as isize != 0;
-            if layered && self.applied.get(&id) == Some(&(key, holes)) {
+            if layered && self.applied.get(&id) == Some(&key) {
                 return;
             }
             if !layered {
                 SetWindowLongPtrW(h, GWL_EXSTYLE, cur | WS_EX_LAYERED.0 as isize);
             }
-            // Ohne Löcher bleibt das Fenster geschichtet (nur volle Deckkraft statt Farbschlüssel):
-            // Das Umschalten ist so nur eine DWM-Eigenschaft, ohne Neuzeichnen und ohne Flackern.
-            if holes {
-                let _ = SetLayeredWindowAttributes(h, COLORREF(key), 255, LWA_COLORKEY);
-            } else {
-                let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
-            }
-            self.applied.insert(id, (key, holes));
+            let _ = SetLayeredWindowAttributes(h, COLORREF(key), 255, LWA_COLORKEY);
+            self.applied.insert(id, key);
         }
     }
 
