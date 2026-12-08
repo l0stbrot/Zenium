@@ -79,7 +79,7 @@ pub fn init(notify: HWND) {
 }
 
 pub fn shutdown() {
-    set_targets(&[], &[], 0);
+    set_targets(&[], &[], 0, false);
     HOOKS.with(|v| {
         for h in v.borrow_mut().drain(..) {
             unsafe {
@@ -102,6 +102,14 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, id_object
         return;
     }
     let ours = MAP.with(|m| m.borrow().contains_key(&(h.0 as isize)));
+    // Fenstertitel geändert (Tabwechsel, Navigation): Startseite ja/nein sofort umschalten,
+    // direkt hier statt über die Nachrichtenschlange, damit kein Bild verloren geht.
+    if ev == EVENT_OBJECT_NAMECHANGE {
+        if ours {
+            crate::title_changed(h);
+        }
+        return;
+    }
     // Vollbild an/aus (Video, F11): Glas für dieses Fenster aussetzen bzw. wieder einschalten.
     if ev == EVENT_OBJECT_LOCATIONCHANGE {
         let id = h.0 as isize;
@@ -132,10 +140,11 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, id_object
     }
 }
 
-/// Hooks für den Helium-Prozess setzen (oder bei pid 0 entfernen).
-fn hook_pid(pid: u32) {
-    let (cur, _) = LOC_HOOK.with(|c| c.get());
-    if cur == pid {
+/// Hooks für den Helium-Prozess setzen (oder bei pid 0 entfernen). `titles` = auch
+/// Titeländerungen melden (nur für „Nur Startseite“; sonst unnötige Weckrufe).
+fn hook_pid(pid: u32, titles: bool) {
+    let want = (pid, titles as isize);
+    if LOC_HOOK.with(|c| c.get()) == want {
         return;
     }
     PID_HOOKS.with(|v| {
@@ -156,11 +165,17 @@ fn hook_pid(pid: u32) {
                 PID_HOOKS.with(|v| v.borrow_mut().push(h));
             }
         }
+        if titles {
+            let h = unsafe { SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, None, Some(on_event), pid, 0, WINEVENT_OUTOFCONTEXT) };
+            if !h.is_invalid() {
+                PID_HOOKS.with(|v| v.borrow_mut().push(h));
+            }
+        }
     }
-    LOC_HOOK.with(|c| c.set((pid, 0)));
+    LOC_HOOK.with(|c| c.set(want));
 }
 
-fn rescan() {
+pub(crate) fn rescan() {
     if !RESCAN_PENDING.with(|p| p.replace(true)) {
         unsafe {
             let _ = PostMessageW(hw(NOTIFY.with(|n| n.get())), WM_RESCAN, WPARAM(0), LPARAM(0));
@@ -289,8 +304,8 @@ fn apply_accent(g: HWND) {
 
 /// `layers`: Helium-Fenster, hinter die eine Glas-Ebene gehört. `watch`: alle Helium-Fenster,
 /// bei denen Glas gewünscht ist (auch die gerade im Vollbild). `pid`: Helium-Prozess (0 = keiner).
-pub fn set_targets(layers: &[HWND], watch: &[HWND], pid: u32) {
-    hook_pid(pid);
+pub fn set_targets(layers: &[HWND], watch: &[HWND], pid: u32, titles: bool) {
+    hook_pid(pid, titles);
     WATCH.with(|w| {
         let mut w = w.borrow_mut();
         let ids: Vec<isize> = watch.iter().map(|h| h.0 as isize).collect();

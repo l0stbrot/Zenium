@@ -6,6 +6,8 @@ and it does not change any Helium files.
 It adds two features in one lightweight process (about 0.8 MB, Rust, no runtime needed):
 
 - **Glass tab bar:** makes Helium's tab bar see-through with an acrylic (frosted) or clear glass effect.
+- **Glass only on the start page (optional):** Helium stays fully opaque on normal websites and shows the
+  glass only while a window shows your start page (see *Start page only* below).
 - **Media player:** a compact player with cover art, play/pause, previous/next, ±10 seconds and volume.
   It expands when you hover over it. The tab layout is detected automatically: with vertical tabs it sits
   at the bottom of the tab bar (left or right), with Classic, Dynamic or Compact tabs it is pinned to
@@ -65,6 +67,19 @@ Under *Glass › Mode* you can choose how the glass effect is applied:
   [`windhawk/zenium-glass.wh.cpp`](windhawk/zenium-glass.wh.cpp).
 
 Both modes use the same color-key method, so they have the same limits (see below).
+
+## Start page only
+
+*Glass > Only on the start page* (new in 1.5) shows the glass only while the active tab is your start page.
+Zenium recognizes the start page by two invisible characters at the end of its page title:
+U+2063 U+2060 (in HTML: `<title>New Tab&#x2063;&#x2060;</title>`). Chromium copies the tab title into the
+window title, so Zenium sees the change the moment you switch tabs, without screen capture or a connection
+to the page. Glass turns on at once; turning it off waits about 70 ms, so the start page never flashes
+opaque while the next page is still being drawn. In Windhawk mode the mod does the same inside Helium.
+
+Any new-tab page can use this: add the two characters to its `<title>`. Pages without them stay opaque.
+A window with a custom name (*Name window…*) never shows the glass in this mode, because its title no
+longer follows the tab.
 
 ## How it works (short)
 

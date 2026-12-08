@@ -2,7 +2,7 @@
 // @id              zenium-glass
 // @name            Zenium Glass for Helium
 // @description     Frosted-glass tab bar for the Helium browser, applied from inside Helium (Windhawk mode of Zenium)
-// @version         1.0.1
+// @version         1.1.0
 // @author          Zenium
 // @license         PolyForm-Noncommercial-1.0.0
 // @include         chrome.exe
@@ -40,6 +40,13 @@ window without any delay and Helium no longer needs a patched shortcut.
 - Helium must be (re)started while Windhawk is running so the start parameter is added.
 - No glass in fullscreen (video, F11).
 
+## Start page only
+Optional ("Start page only" below, or Zenium's "Only on the start page"): the glass is shown
+only while a window shows the start page of the Tab Manager extension. That page puts two
+invisible characters (U+2063 U+2060) into its title, which Chromium copies into the window
+title. On every other page Helium stays fully opaque. Switching happens inside Helium the
+moment the title changes; switching off waits ~70 ms so the start page never flashes opaque.
+
 ## Settings
 If Zenium is installed (`%APPDATA%\Zenium\glass.ini` exists) and "Follow Zenium" is on,
 the mod uses Zenium's settings and is only active when Zenium is switched to Windhawk mode.
@@ -69,6 +76,9 @@ Otherwise the settings below are used.
 - glass: 100
   $name: Glass strength (10-100)
   $description: Below 100 the whole glass layer becomes partly see-through
+- startOnly: false
+  $name: Start page only
+  $description: Show the glass only while the Tab Manager extension's start page is open
 */
 // ==/WindhawkModSettings==
 
@@ -86,7 +96,14 @@ Otherwise the settings below are used.
 #include <vector>
 
 // Version für Zenium (Fenster-Eigenschaft "ZeniumGlassMod"): 100 = 1.0.0
-static const UINT_PTR kModVersion = 101;
+static const UINT_PTR kModVersion = 110;
+
+// Unsichtbare Zeichen im Titel der Startseite (Tab-Manager-Erweiterung), siehe Readme.
+static const wchar_t kStartMarker[] = L"\u2063\u2060";
+// Ausschalten beim Verlassen der Startseite kurz aufschieben (Einschalten sofort): Chromium
+// setzt den Titel, bevor die neue Seite gezeichnet ist.
+static const UINT_PTR kOffTimer = 0x5A47;
+static const UINT kOffDelayMs = 70;
 
 // ------------------------------------------------------------------ Einstellungen
 
@@ -96,6 +113,7 @@ struct Look {
     bool acrylic = true;
     int tint = 50;    // 0..100
     int glass = 100;  // 10..100
+    bool startOnly = false;  // Glas nur auf der Startseite
 };
 
 static Look g_look;
@@ -157,6 +175,7 @@ static void LoadOwnSettings() {
     }
     l.tint = Clamp(Wh_GetIntSetting(L"tint"), 0, 100);
     l.glass = Clamp(Wh_GetIntSetting(L"glass"), 10, 100);
+    l.startOnly = Wh_GetIntSetting(L"startOnly") != 0;
     g_ownLook = l;
 }
 
@@ -206,6 +225,7 @@ static bool LoadZeniumLook(Look* out) {
         else if (k == "glass") l.glass = Clamp(atoi(v.c_str()), 10, 100);
         else if (k == "tint") l.tint = Clamp(atoi(v.c_str()), 0, 100);
         else if (k == "mode") windhawk = v == "windhawk";
+        else if (k == "start_only") l.startOnly = v == "1";
     }
     l.active = enabled && windhawk;
     *out = l;
@@ -219,8 +239,8 @@ static void LoadLook() {
     } else {
         g_look = g_ownLook;
     }
-    Wh_Log(L"look: active=%d key=%06X acrylic=%d tint=%d glass=%d", g_look.active,
-           (unsigned)g_look.key, g_look.acrylic, g_look.tint, g_look.glass);
+    Wh_Log(L"look: active=%d key=%06X acrylic=%d tint=%d glass=%d startOnly=%d", g_look.active,
+           (unsigned)g_look.key, g_look.acrylic, g_look.tint, g_look.glass, g_look.startOnly);
 }
 
 // ------------------------------------------------------------------ Startparameter
@@ -297,6 +317,9 @@ struct WinState {
     bool keyed = false;
     LONG_PTR origEx = 0;
     COLORREF appliedKey = 0;
+    bool holes = true;     // Farbschlüssel aktiv (false = deckend, nur „Nur Startseite“)
+    bool offNow = false;   // Zeitgeber abgelaufen: Ausschalten nicht mehr aufschieben
+    bool offTimer = false;
     int round = -1;
 };
 
@@ -412,18 +435,55 @@ static void SyncLayers(HWND h, WinState& s) {
     }
 }
 
+static bool IsStartPage(HWND h) {
+    wchar_t buf[512];
+    int n = InternalGetWindowText(h, buf, ARRAYSIZE(buf));
+    if (n <= 0) return false;
+    buf[n < (int)ARRAYSIZE(buf) ? n : ARRAYSIZE(buf) - 1] = 0;
+    return wcsstr(buf, kStartMarker) != nullptr;
+}
+
+// Sollen Löcher (Farbschlüssel) gesetzt sein? Ausschalten wird kurz aufgeschoben.
+static bool WantHoles(HWND h, WinState& s) {
+    bool now = s.offNow;
+    s.offNow = false;
+    if (!g_look.startOnly || IsStartPage(h)) {
+        if (s.offTimer) {
+            KillTimer(h, kOffTimer);
+            s.offTimer = false;
+        }
+        return true;
+    }
+    if (s.keyed && s.holes && !now) {
+        if (!s.offTimer) {
+            SetTimer(h, kOffTimer, kOffDelayMs, nullptr);
+            s.offTimer = true;
+        }
+        return true;
+    }
+    return false;
+}
+
 static void SetKey(HWND h, WinState& s) {
+    bool holes = WantHoles(h, s);
     LONG_PTR cur = GetWindowLongPtrW(h, GWL_EXSTYLE);
     if (!s.keyed) s.origEx = cur;
     bool layered = (cur & WS_EX_LAYERED) != 0;
-    if (s.keyed && layered && s.appliedKey == g_look.key) return;
+    if (s.keyed && layered && s.appliedKey == g_look.key && s.holes == holes) return;
     if (!layered) SetWindowLongPtrW(h, GWL_EXSTYLE, cur | WS_EX_LAYERED);
-    SetLayeredWindowAttributes(h, g_look.key, 255, LWA_COLORKEY);
+    // Ohne Löcher bleibt das Fenster geschichtet (volle Deckkraft): Umschalten ohne Neuzeichnen.
+    if (holes) SetLayeredWindowAttributes(h, g_look.key, 255, LWA_COLORKEY);
+    else SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
     s.keyed = true;
     s.appliedKey = g_look.key;
+    s.holes = holes;
 }
 
 static void RestoreKey(HWND h, WinState& s) {
+    if (s.offTimer) {
+        KillTimer(h, kOffTimer);
+        s.offTimer = false;
+    }
     if (!s.keyed) return;
     s.keyed = false;
     LONG_PTR cur = GetWindowLongPtrW(h, GWL_EXSTYLE);
@@ -750,6 +810,18 @@ static LRESULT CALLBACK HeliumSubclassProc(HWND h, UINT msg, WPARAM wp, LPARAM l
         return 1;
     }
     switch (msg) {
+        case WM_TIMER:
+            if (wp == kOffTimer) {
+                KillTimer(h, kOffTimer);
+                auto it = g_state.find(h);
+                if (it != g_state.end()) {
+                    it->second.offTimer = false;
+                    it->second.offNow = true;
+                }
+                Update(h);
+                return 0;
+            }
+            break;
         case WM_NCDESTROY: {
             Cleanup(h);
             {

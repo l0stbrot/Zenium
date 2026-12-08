@@ -57,6 +57,7 @@ const W_G_WINDHAWK: u32 = 21;
 const W_G_WH_COPY: u32 = 22;
 const W_G_WH_SITE: u32 = 23;
 const W_G_MODE_INFO: u32 = 24;
+const W_G_START_ONLY: u32 = 25;
 
 const W_M_ENABLE: u32 = 30;
 const W_M_HIDE: u32 = 31;
@@ -589,6 +590,9 @@ fn page_glass(p: &mut Painter, v: &zenium_glass::View) -> f32 {
     let r = p.card(y, ROW, Some(I_GLASS), t("Glas-Effekt", "Glass effect"), t("Macht die Tableiste von Helium durchsichtig", "Makes Helium's tab bar see-through"), CW - 200.0);
     p.toggle(W_G_ENABLE, r, cfg.enabled);
     y += ROW + GAP;
+    let r = p.card(y, ROW, Some(I_EYE), t("Nur auf der Startseite", "Only on the start page"), t("Glas nur bei der Startseite der Tab-Manager-Erweiterung", "Glass only on the Tab Manager extension's start page"), CW - 200.0);
+    p.toggle(W_G_START_ONLY, r, cfg.start_only);
+    y += ROW + GAP;
     let r = p.card(y, ROW, Some(I_SETTINGS), t("Modus", "Mode"), t("Wie das Glas angelegt wird", "How the glass is applied"), CW - 320.0);
     p.segmented(R::new(r.x + r.w - 16.0 - 204.0, r.y + 16.0, 204.0, 36.0), &[(W_G_CLASSIC, "Classic", !cfg.windhawk), (W_G_WINDHAWK, "Windhawk", cfg.windhawk)]);
     // Info-Knopf links neben der Auswahl: klappt die Erklärung darunter auf/zu.
@@ -958,6 +962,7 @@ fn click(id: u32) {
         W_QUIT | W_A_QUIT => crate::quit(),
 
         W_G_ENABLE => zenium_glass::toggle_enabled(),
+        W_G_START_ONLY => zenium_glass::set_start_only(!g.map(|c| c.start_only).unwrap_or(false)),
         W_G_ACRYLIC | W_G_CLEAR => zenium_glass::set_acrylic(id == W_G_ACRYLIC),
         W_G_PICK => zenium_glass::pick_color(),
         W_G_LAUNCH => zenium_glass::set_launch_helium(!g.map(|c| c.launch_helium).unwrap_or(false)),
