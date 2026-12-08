@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>Tab-Manager</title>
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="badge"><img src="icons/icon32.png" alt="" /></span>
+        <div>
+          <h1>Tab-Manager</h1>
+          <div class="sub">Tabs, Startseite &amp; Bild-in-Bild</div>
+        </div>
+      </div>
+      <button id="open-options" class="icon-btn" title="Alle Einstellungen" aria-label="Alle Einstellungen"><i class="gl">&#xE713;</i></button>
+    </header>
+
+    <section class="features group">
+      <div class="row">
+        <label class="text" for="f-pinnedReset">
+          <div class="title">Gepinnte Tabs zurücksetzen</div>
+          <div class="desc">Beim Schließen kehrt der Tab zur Start-URL zurück</div>
+        </label>
+        <label class="switch"><input type="checkbox" id="f-pinnedReset" /><span class="track"></span></label>
+      </div>
+      <div class="row">
+        <label class="text" for="f-pinnedStartupReset">
+          <div class="title">Beim Browserstart zurücksetzen</div>
+          <div class="desc">Alle gepinnten Tabs starten auf ihrer Start-URL</div>
+        </label>
+        <label class="switch"><input type="checkbox" id="f-pinnedStartupReset" /><span class="track"></span></label>
+      </div>
+      <div class="row">
+        <label class="text" for="f-sort">
+          <div class="title">Tabs sortieren</div>
+          <div class="desc">Nach Domain-Kategorie und Name</div>
+        </label>
+        <label class="switch"><input type="checkbox" id="f-sort" /><span class="track"></span></label>
+      </div>
+      <div class="row">
+        <label class="text" for="f-groups">
+          <div class="title">Tab-Gruppen je Kategorie</div>
+          <div class="desc">Beim Sortieren Gruppen bilden</div>
+        </label>
+        <label class="switch"><input type="checkbox" id="f-groups" /><span class="track"></span></label>
+      </div>
+      <div class="row">
+        <label class="text" for="f-pip">
+          <div class="title">Bild-in-Bild</div>
+          <div class="desc">Alt+P, Rechtsklick auf ein Video oder der Knopf unten</div>
+        </label>
+        <label class="switch"><input type="checkbox" id="f-pip" /><span class="track"></span></label>
+      </div>
+    </section>
+
+    <section class="start">
+      <h3>Startseite</h3>
+      <div class="group pad">
+        <div class="chips" id="chips" role="group" aria-label="Elemente der Startseite"></div>
+        <button id="btn-customize" class="wide"><i class="gl">&#xE771;</i>Startseite anpassen …</button>
+      </div>
+    </section>
+
+    <section class="actions">
+      <h3>Aktionen</h3>
+      <div class="buttons">
+        <button id="btn-reset-all" class="primary"><i class="gl">&#xE72C;</i>Gepinnte zurücksetzen</button>
+        <button id="btn-sort"><i class="gl">&#xE8CB;</i>Jetzt sortieren</button>
+        <button id="btn-ungroup" title="Löst Gruppen auf, die den Kategorienamen tragen"><i class="gl">&#xE8A9;</i>Gruppen auflösen</button>
+        <button id="btn-pip" title="Video dieses Tabs als Bild-in-Bild (Alt+P)"><i class="gl">&#xE8A7;</i>Bild-in-Bild</button>
+      </div>
+    </section>
+
+    <section class="pin" id="pin-section" hidden>
+      <h3>Dieser gepinnte Tab</h3>
+      <div class="group pad">
+        <p class="small muted" id="pin-home"></p>
+        <div class="buttons">
+          <button id="btn-reset"><i class="gl">&#xE72C;</i>Auf Start-URL zurücksetzen</button>
+          <button id="btn-sethome"><i class="gl">&#xE718;</i>Aktuelle URL als Start-URL</button>
+          <button id="btn-close" class="danger"><i class="gl">&#xE711;</i>Wirklich schließen</button>
+        </div>
+      </div>
+    </section>
+
+    <p class="status" id="status" role="status"></p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

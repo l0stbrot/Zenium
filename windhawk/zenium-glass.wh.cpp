@@ -2,7 +2,7 @@
 // @id              zenium-glass
 // @name            Zenium Glass for Helium
 // @description     Frosted-glass tab bar for the Helium browser, applied from inside Helium (Windhawk mode of Zenium)
-// @version         1.0.1
+// @version         1.1.1
 // @author          Zenium
 // @license         PolyForm-Noncommercial-1.0.0
 // @include         chrome.exe
@@ -40,6 +40,16 @@ window without any delay and Helium no longer needs a patched shortcut.
 - Helium must be (re)started while Windhawk is running so the start parameter is added.
 - No glass in fullscreen (video, F11).
 
+## Start page only
+Optional ("Start page only" below, or Zenium's "Only on the start page"): the page area shows
+the glass only while the start page is open. Tab bar and the frame around the page stay glass.
+The start page (Tab Manager extension 1.9.2 or any page that does the same) puts two invisible
+characters (U+2063 U+2060) into its title, which Chromium copies into the window title. On
+other pages an opaque layer in the tab bar color sits behind exactly the visible web contents
+(Chromium's Chrome_RenderWidgetHostHWND child windows, rounded by 8 DIP like Helium), so the
+page looks as without glass in every Helium layout. Glass on is instant; covering waits ~70 ms
+so the start page never flashes opaque.
+
 ## Settings
 If Zenium is installed (`%APPDATA%\Zenium\glass.ini` exists) and "Follow Zenium" is on,
 the mod uses Zenium's settings and is only active when Zenium is switched to Windhawk mode.
@@ -69,6 +79,9 @@ Otherwise the settings below are used.
 - glass: 100
   $name: Glass strength (10-100)
   $description: Below 100 the whole glass layer becomes partly see-through
+- startOnly: false
+  $name: Start page only
+  $description: Page area shows glass only on the start page (tab bar and frame stay glass)
 */
 // ==/WindhawkModSettings==
 
@@ -86,7 +99,14 @@ Otherwise the settings below are used.
 #include <vector>
 
 // Version für Zenium (Fenster-Eigenschaft "ZeniumGlassMod"): 100 = 1.0.0
-static const UINT_PTR kModVersion = 101;
+static const UINT_PTR kModVersion = 111;
+
+// Unsichtbare Zeichen im Titel der Startseite (Tab-Manager-Erweiterung), siehe Readme.
+static const wchar_t kStartMarker[] = L"\u2063\u2060";
+// Ausschalten beim Verlassen der Startseite kurz aufschieben (Einschalten sofort): Chromium
+// setzt den Titel, bevor die neue Seite gezeichnet ist.
+static const UINT_PTR kOffTimer = 0x5A47;
+static const UINT kOffDelayMs = 70;
 
 // ------------------------------------------------------------------ Einstellungen
 
@@ -96,6 +116,7 @@ struct Look {
     bool acrylic = true;
     int tint = 50;    // 0..100
     int glass = 100;  // 10..100
+    bool startOnly = false;  // Glas nur auf der Startseite
 };
 
 static Look g_look;
@@ -157,6 +178,7 @@ static void LoadOwnSettings() {
     }
     l.tint = Clamp(Wh_GetIntSetting(L"tint"), 0, 100);
     l.glass = Clamp(Wh_GetIntSetting(L"glass"), 10, 100);
+    l.startOnly = Wh_GetIntSetting(L"startOnly") != 0;
     g_ownLook = l;
 }
 
@@ -206,6 +228,7 @@ static bool LoadZeniumLook(Look* out) {
         else if (k == "glass") l.glass = Clamp(atoi(v.c_str()), 10, 100);
         else if (k == "tint") l.tint = Clamp(atoi(v.c_str()), 0, 100);
         else if (k == "mode") windhawk = v == "windhawk";
+        else if (k == "start_only") l.startOnly = v == "1";
     }
     l.active = enabled && windhawk;
     *out = l;
@@ -219,8 +242,8 @@ static void LoadLook() {
     } else {
         g_look = g_ownLook;
     }
-    Wh_Log(L"look: active=%d key=%06X acrylic=%d tint=%d glass=%d", g_look.active,
-           (unsigned)g_look.key, g_look.acrylic, g_look.tint, g_look.glass);
+    Wh_Log(L"look: active=%d key=%06X acrylic=%d tint=%d glass=%d startOnly=%d", g_look.active,
+           (unsigned)g_look.key, g_look.acrylic, g_look.tint, g_look.glass, g_look.startOnly);
 }
 
 // ------------------------------------------------------------------ Startparameter
@@ -297,6 +320,12 @@ struct WinState {
     bool keyed = false;
     LONG_PTR origEx = 0;
     COLORREF appliedKey = 0;
+    HWND cover = nullptr;  // „Nur Startseite“: deckende Fläche hinter der Seite
+    bool pageGlass = true; // Seitenbereich zeigt Glas (Abdeckung aus)
+    bool offNow = false;   // Zeitgeber abgelaufen: Abdecken nicht mehr aufschieben
+    bool offTimer = false;
+    std::vector<RECT> coverRects;
+    int coverRadius = -1;
     int round = -1;
 };
 
@@ -366,7 +395,75 @@ static HWND CreateLayer(HWND target, bool clickLayer) {
     return w;
 }
 
+static const wchar_t* kCoverClass = L"ZeniumGlassModCover";
+static const wchar_t* kPageClass = L"Chrome_RenderWidgetHostHWND";
+static const int kPageRadiusDip = 8;  // Helium: GetGenericFrameRadius()
+
+static HWND CreateCover(HWND target) {
+    HWND w = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kCoverClass, L"", WS_POPUP,
+                             0, 0, 0, 0, nullptr, nullptr, g_inst, nullptr);
+    if (!w) return nullptr;
+    SetWindowLongPtrW(w, GWLP_USERDATA, (LONG_PTR)target);
+    DWORD none = 0xFFFFFFFE;
+    DwmSetWindowAttribute(w, 34 /* DWMWA_BORDER_COLOR */, &none, sizeof(none));
+    SetWindowRgn(w, CreateRectRgn(0, 0, 0, 0), FALSE);
+    return w;
+}
+
+static void DestroyCover(WinState& s) {
+    if (s.cover) DestroyWindow(s.cover);
+    s.cover = nullptr;
+    s.coverRects.clear();
+    s.coverRadius = -1;
+}
+
+static bool SameRects(const std::vector<RECT>& a, const std::vector<RECT>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); i++) {
+        if (a[i].left != b[i].left || a[i].top != b[i].top || a[i].right != b[i].right ||
+            a[i].bottom != b[i].bottom) return false;
+    }
+    return true;
+}
+
+static BOOL CALLBACK PageEnum(HWND c, LPARAM lp) {
+    wchar_t cls[64];
+    if (IsWindowVisible(c) && GetClassNameW(c, cls, 64) && wcscmp(cls, kPageClass) == 0) {
+        RECT r{};
+        if (GetWindowRect(c, &r) && r.right > r.left && r.bottom > r.top)
+            ((std::vector<RECT>*)lp)->push_back(r);
+    }
+    return TRUE;
+}
+
+// Region der Abdeckung = sichtbare Seitenflächen (abgerundet), relativ zum sichtbaren Rahmen.
+static void UpdateCover(HWND h, WinState& s) {
+    if (!s.cover) return;
+    std::vector<RECT> rects;
+    int rad = 0;
+    if (!s.pageGlass) {
+        RECT f = FrameBounds(h);
+        std::vector<RECT> found;
+        EnumChildWindows(h, PageEnum, (LPARAM)&found);
+        for (RECT r : found)
+            rects.push_back(RECT{r.left - f.left, r.top - f.top, r.right - f.left, r.bottom - f.top});
+        UINT dpi = GetDpiForWindow(h);
+        rad = kPageRadiusDip * (int)(dpi ? dpi : 96) / 96;
+    }
+    if (rad == s.coverRadius && SameRects(rects, s.coverRects)) return;
+    s.coverRects = rects;
+    s.coverRadius = rad;
+    HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+    for (const RECT& r : rects) {
+        HRGN part = CreateRoundRectRgn(r.left, r.top, r.right + 1, r.bottom + 1, rad * 2, rad * 2);
+        CombineRgn(rgn, rgn, part, RGN_OR);
+        DeleteObject(part);
+    }
+    SetWindowRgn(s.cover, rgn, TRUE);
+}
+
 static void DestroyLayers(WinState& s) {
+    DestroyCover(s);
     if (s.glass) DestroyWindow(s.glass);
     if (s.click) DestroyWindow(s.click);
     s.glass = s.click = nullptr;
@@ -374,6 +471,7 @@ static void DestroyLayers(WinState& s) {
 }
 
 static void HideLayers(WinState& s) {
+    if (s.cover && IsWindowVisible(s.cover)) ShowWindow(s.cover, SW_HIDE);
     if (s.glass && IsWindowVisible(s.glass)) ShowWindow(s.glass, SW_HIDE);
     if (s.click && IsWindowVisible(s.click)) ShowWindow(s.click, SW_HIDE);
 }
@@ -382,8 +480,16 @@ static bool InPlace(HWND h, const WinState& s, const RECT& f, const RECT& r) {
     RECT rc{}, rg{};
     GetWindowRect(s.click, &rc);
     GetWindowRect(s.glass, &rg);
+    HWND top = h;
+    if (s.cover) {
+        RECT rv{};
+        GetWindowRect(s.cover, &rv);
+        if (!IsWindowVisible(s.cover) || !SameRect(rv, f) || GetWindow(h, GW_HWNDNEXT) != s.cover)
+            return false;
+        top = s.cover;
+    }
     return IsWindowVisible(s.click) && IsWindowVisible(s.glass) && SameRect(rc, r) &&
-           SameRect(rg, f) && GetWindow(h, GW_HWNDNEXT) == s.glass &&
+           SameRect(rg, f) && GetWindow(top, GW_HWNDNEXT) == s.glass &&
            GetWindow(s.glass, GW_HWNDNEXT) == s.click;
 }
 
@@ -401,15 +507,48 @@ static void SyncLayers(HWND h, WinState& s) {
                               sizeof(pref));
         s.round = round;
     }
+    UpdateCover(h, s);
     if (InPlace(h, s, f, r)) return;
     UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-    HDWP d = BeginDeferWindowPos(2);
-    if (d) d = DeferWindowPos(d, s.glass, h, f.left, f.top, f.right - f.left, f.bottom - f.top, flags);
+    HWND top = s.cover ? s.cover : h;
+    HDWP d = BeginDeferWindowPos(3);
+    if (d && s.cover) d = DeferWindowPos(d, s.cover, h, f.left, f.top, f.right - f.left, f.bottom - f.top, flags);
+    if (d) d = DeferWindowPos(d, s.glass, top, f.left, f.top, f.right - f.left, f.bottom - f.top, flags);
     if (d) d = DeferWindowPos(d, s.click, s.glass, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
     if (!d || !EndDeferWindowPos(d)) {
-        SetWindowPos(s.glass, h, f.left, f.top, f.right - f.left, f.bottom - f.top, flags);
+        if (s.cover) SetWindowPos(s.cover, h, f.left, f.top, f.right - f.left, f.bottom - f.top, flags);
+        SetWindowPos(s.glass, top, f.left, f.top, f.right - f.left, f.bottom - f.top, flags);
         SetWindowPos(s.click, s.glass, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
     }
+}
+
+static bool IsStartPage(HWND h) {
+    wchar_t buf[512];
+    int n = InternalGetWindowText(h, buf, ARRAYSIZE(buf));
+    if (n <= 0) return false;
+    buf[n < (int)ARRAYSIZE(buf) ? n : ARRAYSIZE(buf) - 1] = 0;
+    return wcsstr(buf, kStartMarker) != nullptr;
+}
+
+// Soll der Seitenbereich Glas zeigen? Abdecken (false) wird kurz aufgeschoben.
+static bool WantPageGlass(HWND h, WinState& s) {
+    bool now = s.offNow;
+    s.offNow = false;
+    if (!g_look.startOnly || IsStartPage(h)) {
+        if (s.offTimer) {
+            KillTimer(h, kOffTimer);
+            s.offTimer = false;
+        }
+        return true;
+    }
+    if (s.pageGlass && s.cover && !now) {
+        if (!s.offTimer) {
+            SetTimer(h, kOffTimer, kOffDelayMs, nullptr);
+            s.offTimer = true;
+        }
+        return true;
+    }
+    return false;
 }
 
 static void SetKey(HWND h, WinState& s) {
@@ -424,6 +563,10 @@ static void SetKey(HWND h, WinState& s) {
 }
 
 static void RestoreKey(HWND h, WinState& s) {
+    if (s.offTimer) {
+        KillTimer(h, kOffTimer);
+        s.offTimer = false;
+    }
     if (!s.keyed) return;
     s.keyed = false;
     LONG_PTR cur = GetWindowLongPtrW(h, GWL_EXSTYLE);
@@ -436,6 +579,32 @@ static void RestoreKey(HWND h, WinState& s) {
 }
 
 static bool g_inUpdate = false;
+
+// Seitenflächen (Kindfenster) melden keine Bewegung ans Hauptfenster: WinEvent im eigenen
+// Prozess, kommt im UI-Thread an (gesetzt aus diesem Thread).
+static HWINEVENTHOOK g_pageHook = nullptr;
+
+static void CALLBACK PageEvent(HWINEVENTHOOK, DWORD ev, HWND c, LONG obj, LONG child, DWORD, DWORD) {
+    if (obj != OBJID_WINDOW || child != CHILDID_SELF || !c || g_unloading) return;
+    wchar_t cls[64];
+    if (!GetClassNameW(c, cls, 64) || wcscmp(cls, kPageClass) != 0) return;
+    HWND root = GetAncestor(c, GA_ROOT);
+    auto it = g_state.find(root);
+    if (it != g_state.end()) UpdateCover(root, it->second);
+}
+
+static void EnsurePageHook() {
+    if (g_pageHook) return;
+    g_pageHook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_LOCATIONCHANGE, nullptr, PageEvent,
+                                 GetCurrentProcessId(), GetCurrentThreadId(), WINEVENT_OUTOFCONTEXT);
+}
+
+static void DropPageHookIfUnused() {
+    if (!g_pageHook) return;
+    for (auto& [h, s] : g_state) if (s.cover) return;
+    UnhookWinEvent(g_pageHook);
+    g_pageHook = nullptr;
+}
 
 // Zustand eines Fensters an die Einstellungen anpassen.
 static void Update(HWND h) {
@@ -451,6 +620,13 @@ static void Update(HWND h) {
         SetKey(h, s);
         if (!s.click) s.click = CreateLayer(h, true);
         if (!s.glass) s.glass = CreateLayer(h, false);
+        if (g_look.startOnly) {
+            EnsurePageHook();
+            if (!s.cover) s.cover = CreateCover(h);
+        } else if (s.cover) {
+            DestroyCover(s);
+        }
+        s.pageGlass = WantPageGlass(h, s);
         SyncLayers(h, s);
         SetPropW(h, kPropActive, (HANDLE)1);
     } else if (it != g_state.end()) {
@@ -465,6 +641,7 @@ static void Update(HWND h) {
     } else {
         RemovePropW(h, kPropActive);
     }
+    DropPageHookIfUnused();
     g_inUpdate = false;
 }
 
@@ -475,6 +652,7 @@ static void Cleanup(HWND h) {
         DestroyLayers(it->second);
         g_state.erase(it);
     }
+    DropPageHookIfUnused();
     RemovePropW(h, kPropActive);
     RemovePropW(h, kPropMod);
 }
@@ -618,6 +796,21 @@ static void DragMove(HWND b) {
     MoveTarget(t, r);
 }
 
+static LRESULT CALLBACK LayerProc(HWND b, UINT msg, WPARAM wp, LPARAM lp);
+
+// Abdeckung: malt die Leistenfarbe, sonst wie die Klick-Ebene (Klicks gehen an Helium).
+static LRESULT CALLBACK CoverProc(HWND b, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_ERASEBKGND) {
+        RECT r;
+        GetClientRect(b, &r);
+        HBRUSH br = CreateSolidBrush(g_look.key);
+        FillRect((HDC)wp, &r, br);
+        DeleteObject(br);
+        return 1;
+    }
+    return LayerProc(b, msg, wp, lp);
+}
+
 static LRESULT CALLBACK LayerProc(HWND b, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_MOUSEACTIVATE:
@@ -750,6 +943,18 @@ static LRESULT CALLBACK HeliumSubclassProc(HWND h, UINT msg, WPARAM wp, LPARAM l
         return 1;
     }
     switch (msg) {
+        case WM_TIMER:
+            if (wp == kOffTimer) {
+                KillTimer(h, kOffTimer);
+                auto it = g_state.find(h);
+                if (it != g_state.end()) {
+                    it->second.offTimer = false;
+                    it->second.offNow = true;
+                }
+                Update(h);
+                return 0;
+            }
+            break;
         case WM_NCDESTROY: {
             Cleanup(h);
             {
@@ -859,6 +1064,10 @@ BOOL Wh_ModInit() {
     wc.lpszClassName = kLayerClass;
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     RegisterClassW(&wc);
+    WNDCLASSW wc2 = wc;
+    wc2.lpfnWndProc = CoverProc;
+    wc2.lpszClassName = kCoverClass;
+    RegisterClassW(&wc2);
 
     g_msgCommand = RegisterWindowMessageW(L"ZeniumGlass.Command");
     g_msgInternal = RegisterWindowMessageW(L"ZeniumGlass.Internal");
@@ -891,7 +1100,10 @@ void Wh_ModBeforeUninit() {
 }
 
 void Wh_ModUninit() {
-    if (g_isBrowser && g_inst) UnregisterClassW(kLayerClass, g_inst);
+    if (g_isBrowser && g_inst) {
+        UnregisterClassW(kLayerClass, g_inst);
+        UnregisterClassW(kCoverClass, g_inst);
+    }
 }
 
 void Wh_ModSettingsChanged() {

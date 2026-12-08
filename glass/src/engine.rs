@@ -23,6 +23,25 @@ pub struct Status {
 pub struct Engine {
     orig_ex: HashMap<isize, isize>,
     applied: HashMap<isize, u32>,
+    /// „Nur Startseite“: Fenster -> Glas im Seitenbereich gerade sichtbar (Abdeckung aus).
+    page: HashMap<isize, bool>,
+    /// Ausschalten des Glases im Seitenbereich wartet kurz (siehe `OFF_DELAY_MS`).
+    pub off_pending: bool,
+}
+
+/// Verzögerung, bevor der Seitenbereich beim Verlassen der Startseite deckend wird.
+/// Glas an passiert sofort. Hintergrund: Chromium setzt den Fenstertitel beim Tabwechsel,
+/// bevor die neue Seite gezeichnet ist. Sofort abdecken würde die Startseite noch einen
+/// Moment einfarbig zeigen. Kurz warten heißt dagegen nur, dass Stellen der neuen Seite in
+/// genau der Leistenfarbe einen Augenblick länger Glas sind, was praktisch nie auffällt.
+pub const OFF_DELAY_MS: u32 = 70;
+
+/// Ist im Fenster gerade die Startseite der Erweiterung aktiv? (Markierung im Fenstertitel)
+pub fn is_start_page(h: HWND) -> bool {
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(h, &mut buf) }.max(0) as usize;
+    let m: Vec<u16> = crate::config::START_MARKER.encode_utf16().collect();
+    buf[..n].windows(m.len()).any(|w| w == m.as_slice())
 }
 
 pub fn apply_look(cfg: &Config) {
@@ -56,13 +75,23 @@ impl Engine {
         let alive: Vec<isize> = wins.iter().map(|h| h.0 as isize).collect();
         self.orig_ex.retain(|h, _| alive.contains(h));
         self.applied.retain(|h, _| alive.contains(h));
+        self.page.retain(|h, _| alive.contains(h));
         let pid = wins.first().map(|h| {
             let mut p = 0u32;
             unsafe { GetWindowThreadProcessId(*h, Some(&mut p)) };
             p
         });
         let watch: &[HWND] = if active { &wins } else { &[] };
-        backing::set_targets(&layers, watch, pid.unwrap_or(0));
+        let covers = active && cfg.start_only;
+        backing::set_targets(&layers, watch, pid.unwrap_or(0), covers);
+        if covers {
+            for h in &layers {
+                let g = self.page_glass(*h, cfg, false);
+                backing::set_cover(*h, !g);
+            }
+        } else {
+            self.page.clear();
+        }
         Status { windows: wins.len(), flag_ok, active, mod_found: false, wh_installed: false }
     }
 
@@ -74,11 +103,50 @@ impl Engine {
         }
         self.orig_ex.clear();
         self.applied.clear();
-        backing::set_targets(&[], &[], 0);
+        backing::set_targets(&[], &[], 0, false);
         let flag_ok = !wins.iter().any(|h| no_redirection(*h));
         let mod_found = wins.iter().any(|h| has_prop(*h, w!("ZeniumGlassMod")));
         let active = cfg.enabled && wins.iter().any(|h| has_prop(*h, w!("ZeniumGlassActive")));
         Status { windows: wins.len(), flag_ok, active, mod_found, wh_installed: mod_found || windhawk_installed() }
+    }
+
+    /// Soll der Seitenbereich Glas zeigen? Ohne „Nur Startseite“ immer, sonst nur auf der
+    /// Startseite. `now` = Abdecken nicht mehr aufschieben (Zeitgeber abgelaufen).
+    fn page_glass(&mut self, h: HWND, cfg: &Config, now: bool) -> bool {
+        let id = h.0 as isize;
+        let v = if !cfg.start_only || is_start_page(h) {
+            true
+        } else if !now && self.page.get(&id) == Some(&true) {
+            self.off_pending = true;
+            true
+        } else {
+            false
+        };
+        self.page.insert(id, v);
+        v
+    }
+
+    /// Fenstertitel hat sich geändert (Tabwechsel, Navigation): Abdeckung hinter der Seite
+    /// dieses Fensters ein- oder ausschalten. Farbschlüssel und Glas bleiben unverändert.
+    pub fn page_changed(&mut self, h: HWND, cfg: &Config) {
+        if !self.applied.contains_key(&(h.0 as isize)) {
+            return;
+        }
+        let g = self.page_glass(h, cfg, false);
+        backing::set_cover(h, !g);
+    }
+
+    /// Aufgeschobenes Abdecken jetzt ausführen.
+    pub fn settle(&mut self, cfg: &Config) {
+        self.off_pending = false;
+        let list: Vec<isize> = self.page.keys().copied().collect();
+        for id in list {
+            let h = HWND(id as *mut _);
+            if unsafe { IsWindow(h).as_bool() } && self.applied.contains_key(&id) {
+                let g = self.page_glass(h, cfg, true);
+                backing::set_cover(h, !g);
+            }
+        }
     }
 
     fn set_key(&mut self, h: HWND, key: u32) {

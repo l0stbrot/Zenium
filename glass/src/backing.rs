@@ -46,7 +46,28 @@ thread_local! {
     // Alle Helium-Fenster, bei denen Glas gewünscht ist -> zuletzt Vollbild?
     static WATCH: RefCell<HashMap<isize, bool>> = RefCell::new(HashMap::new());
     static RESCAN_PENDING: Cell<bool> = const { Cell::new(false) };
+    // „Nur Startseite“: Helium-Fenster -> Abdeckung hinter dem Seitenbereich.
+    static COVERS: RefCell<HashMap<isize, Cover>> = RefCell::new(HashMap::new());
 }
+
+/// Deckende Fläche in Leistenfarbe zwischen Helium und Glas, genau hinter den sichtbaren
+/// Webseiten. Löcher im Seitenbereich zeigen dann wieder die Leistenfarbe (sieht aus wie ohne
+/// Glas), Tableiste und Rand drumherum bleiben Glas. Form = Fensterregion, nur dort zeichnet
+/// und klickt das Fenster.
+struct Cover {
+    w: isize,
+    on: bool,
+    /// Zuletzt gesetzte Region (Rechtecke relativ zur Abdeckung + Radius), um unnötiges
+    /// Neusetzen zu sparen.
+    last: Vec<(i32, i32, i32, i32)>,
+    radius: i32,
+}
+
+/// Klasse der Kindfenster, die Chromium für jede sichtbare Webseite genau über deren Fläche
+/// legt (LegacyRenderWidgetHostHWND, für Bedienungshilfen). Gibt es in jedem Layout.
+const PAGE_CLASS: &str = "Chrome_RenderWidgetHostHWND";
+/// Helium rundet die Seitenfläche mit 8 DIP (frame_corner_radius.cc: GetGenericFrameRadius).
+const PAGE_RADIUS_DIP: i32 = 8;
 
 fn hw(v: isize) -> HWND {
     HWND(v as *mut c_void)
@@ -64,6 +85,15 @@ pub fn init(notify: HWND) {
             ..Default::default()
         };
         RegisterClassW(&wc);
+        let wc2 = WNDCLASSW {
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(cover_proc),
+            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
+            lpszClassName: w!("ZeniumGlassCover"),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            ..Default::default()
+        };
+        RegisterClassW(&wc2);
         // Systemweit nur seltene Ereignisse. Häufige (Zeigen/Verbergen, Position, Cloaked) kommen
         // nur vom Helium-Prozess (hook_pid), sonst weckt z. B. jeder blinkende Textcursor Zenium.
         for (a, b) in [
@@ -79,7 +109,7 @@ pub fn init(notify: HWND) {
 }
 
 pub fn shutdown() {
-    set_targets(&[], &[], 0);
+    set_targets(&[], &[], 0, false);
     HOOKS.with(|v| {
         for h in v.borrow_mut().drain(..) {
             unsafe {
@@ -102,6 +132,27 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, id_object
         return;
     }
     let ours = MAP.with(|m| m.borrow().contains_key(&(h.0 as isize)));
+    // Fenstertitel geändert (Tabwechsel, Navigation): Startseite ja/nein sofort umschalten,
+    // direkt hier statt über die Nachrichtenschlange, damit kein Bild verloren geht.
+    if ev == EVENT_OBJECT_NAMECHANGE {
+        if ours {
+            crate::title_changed(h);
+        }
+        return;
+    }
+    // Seitenfläche verschoben, gezeigt oder versteckt (Tabwechsel, Layout, Seitenleiste,
+    // Größe): Abdeckung sofort an die neue Fläche anpassen.
+    if !ours && matches!(ev, EVENT_OBJECT_LOCATIONCHANGE | EVENT_OBJECT_SHOW | EVENT_OBJECT_HIDE | EVENT_OBJECT_DESTROY)
+        && COVERS.with(|c| !c.borrow().is_empty())
+        && !is_top_level(h)
+        && class_of(h) == PAGE_CLASS
+    {
+        let root = GetAncestor(h, GA_ROOT);
+        if COVERS.with(|c| c.borrow().contains_key(&(root.0 as isize))) {
+            update_cover(root);
+        }
+        return;
+    }
     // Vollbild an/aus (Video, F11): Glas für dieses Fenster aussetzen bzw. wieder einschalten.
     if ev == EVENT_OBJECT_LOCATIONCHANGE {
         let id = h.0 as isize;
@@ -132,10 +183,11 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, id_object
     }
 }
 
-/// Hooks für den Helium-Prozess setzen (oder bei pid 0 entfernen).
-fn hook_pid(pid: u32) {
-    let (cur, _) = LOC_HOOK.with(|c| c.get());
-    if cur == pid {
+/// Hooks für den Helium-Prozess setzen (oder bei pid 0 entfernen). `titles` = auch
+/// Titeländerungen melden (nur für „Nur Startseite“; sonst unnötige Weckrufe).
+fn hook_pid(pid: u32, titles: bool) {
+    let want = (pid, titles as isize);
+    if LOC_HOOK.with(|c| c.get()) == want {
         return;
     }
     PID_HOOKS.with(|v| {
@@ -156,11 +208,17 @@ fn hook_pid(pid: u32) {
                 PID_HOOKS.with(|v| v.borrow_mut().push(h));
             }
         }
+        if titles {
+            let h = unsafe { SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, None, Some(on_event), pid, 0, WINEVENT_OUTOFCONTEXT) };
+            if !h.is_invalid() {
+                PID_HOOKS.with(|v| v.borrow_mut().push(h));
+            }
+        }
     }
-    LOC_HOOK.with(|c| c.set((pid, 0)));
+    LOC_HOOK.with(|c| c.set(want));
 }
 
-fn rescan() {
+pub(crate) fn rescan() {
     if !RESCAN_PENDING.with(|p| p.replace(true)) {
         unsafe {
             let _ = PostMessageW(hw(NOTIFY.with(|n| n.get())), WM_RESCAN, WPARAM(0), LPARAM(0));
@@ -177,6 +235,12 @@ fn is_top_level(h: HWND) -> bool {
     unsafe {
         GetAncestor(h, GA_ROOT) == h && GetWindow(h, GW_OWNER).map(|o| o.is_invalid()).unwrap_or(true)
     }
+}
+
+fn class_of(h: HWND) -> String {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
 }
 
 fn class_is_chromium(h: HWND) -> bool {
@@ -289,8 +353,29 @@ fn apply_accent(g: HWND) {
 
 /// `layers`: Helium-Fenster, hinter die eine Glas-Ebene gehört. `watch`: alle Helium-Fenster,
 /// bei denen Glas gewünscht ist (auch die gerade im Vollbild). `pid`: Helium-Prozess (0 = keiner).
-pub fn set_targets(layers: &[HWND], watch: &[HWND], pid: u32) {
-    hook_pid(pid);
+pub fn set_targets(layers: &[HWND], watch: &[HWND], pid: u32, titles: bool) {
+    hook_pid(pid, titles);
+    // Abdeckungen nur mit „Nur Startseite“ und nur für Fenster mit Glas.
+    COVERS.with(|c| {
+        let mut c = c.borrow_mut();
+        let want: Vec<isize> = if titles { layers.iter().map(|h| h.0 as isize).collect() } else { Vec::new() };
+        c.retain(|h, cv| {
+            let keep = want.contains(h);
+            if !keep {
+                unsafe {
+                    let _ = DestroyWindow(hw(cv.w));
+                }
+            }
+            keep
+        });
+        for h in want {
+            if !c.contains_key(&h) {
+                if let Some(w) = create_cover(hw(h)) {
+                    c.insert(h, Cover { w: w.0 as isize, on: false, last: Vec::new(), radius: -1 });
+                }
+            }
+        }
+    });
     WATCH.with(|w| {
         let mut w = w.borrow_mut();
         let ids: Vec<isize> = watch.iter().map(|h| h.0 as isize).collect();
@@ -318,6 +403,94 @@ pub fn set_targets(layers: &[HWND], watch: &[HWND], pid: u32) {
         }
     });
     sync();
+}
+
+fn create_cover(target: HWND) -> Option<HWND> {
+    unsafe {
+        let c = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            w!("ZeniumGlassCover"),
+            w!(""),
+            WS_POPUP,
+            0, 0, 0, 0,
+            None,
+            None,
+            GetModuleHandleW(None).unwrap_or_default(),
+            None,
+        )
+        .ok()?;
+        SetWindowLongPtrW(c, GWLP_USERDATA, target.0 as isize);
+        let none: u32 = 0xFFFF_FFFE;
+        let _ = DwmSetWindowAttribute(c, DWMWA_BORDER_COLOR, &none as *const _ as *const c_void, 4);
+        // Leere Region: unsichtbar, bis eine Seite abgedeckt werden soll.
+        let _ = SetWindowRgn(c, CreateRectRgn(0, 0, 0, 0), false);
+        Some(c)
+    }
+}
+
+/// Abdeckung hinter der Seite an (Seitenbereich deckend) oder aus (Glas).
+pub fn set_cover(target: HWND, on: bool) {
+    let ch = COVERS.with(|c| {
+        c.borrow_mut().get_mut(&(target.0 as isize)).map(|cv| std::mem::replace(&mut cv.on, on) != on).unwrap_or(false)
+    });
+    if ch {
+        update_cover(target);
+    }
+}
+
+fn cover_of(target: HWND) -> HWND {
+    COVERS.with(|c| c.borrow().get(&(target.0 as isize)).map(|cv| hw(cv.w)).unwrap_or_default())
+}
+
+/// Region der Abdeckung = sichtbare Seitenflächen (abgerundet), relativ zum sichtbaren Rahmen.
+fn update_cover(target: HWND) {
+    let Some((w, on, last, radius)) = COVERS.with(|c| c.borrow().get(&(target.0 as isize)).map(|cv| (hw(cv.w), cv.on, cv.last.clone(), cv.radius))) else { return };
+    let mut rects: Vec<(i32, i32, i32, i32)> = Vec::new();
+    let mut rad = 0;
+    if on {
+        unsafe {
+            let mut f = RECT::default();
+            if DwmGetWindowAttribute(target, DWMWA_EXTENDED_FRAME_BOUNDS, &mut f as *mut _ as *mut c_void, std::mem::size_of::<RECT>() as u32).is_err() {
+                let _ = GetWindowRect(target, &mut f);
+            }
+            let mut found: Vec<RECT> = Vec::new();
+            unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
+                if IsWindowVisible(h).as_bool() && class_of(h) == PAGE_CLASS {
+                    let mut r = RECT::default();
+                    if GetWindowRect(h, &mut r).is_ok() && r.right > r.left && r.bottom > r.top {
+                        (*(l.0 as *mut Vec<RECT>)).push(r);
+                    }
+                }
+                TRUE
+            }
+            let _ = EnumChildWindows(target, Some(cb), LPARAM(&mut found as *mut _ as isize));
+            for r in found {
+                rects.push((r.left - f.left, r.top - f.top, r.right - f.left, r.bottom - f.top));
+            }
+            rects.sort();
+            let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(target).max(96) as i32;
+            rad = PAGE_RADIUS_DIP * dpi / 96;
+        }
+    }
+    if rects == last && rad == radius {
+        return;
+    }
+    COVERS.with(|c| {
+        if let Some(cv) = c.borrow_mut().get_mut(&(target.0 as isize)) {
+            cv.last = rects.clone();
+            cv.radius = rad;
+        }
+    });
+    unsafe {
+        let rgn = CreateRectRgn(0, 0, 0, 0);
+        for (l, t, r, b) in &rects {
+            let part = CreateRoundRectRgn(*l, *t, *r + 1, *b + 1, rad * 2, rad * 2);
+            let _ = CombineRgn(rgn, rgn, part, RGN_OR);
+            let _ = DeleteObject(part);
+        }
+        // Region gehört danach Windows. Neu zeichnen, damit die Fläche sofort in Leistenfarbe steht.
+        let _ = SetWindowRgn(w, rgn, true);
+    }
 }
 
 fn destroy_pair(b: isize, g: isize) {
@@ -403,7 +576,11 @@ pub fn sync() {
                 MAP.with(|m| m.borrow_mut().remove(&(h.0 as isize)));
                 continue;
             }
+            let c = cover_of(h);
             if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || cloaked(h) {
+                if !c.0.is_null() {
+                    let _ = ShowWindow(c, SW_HIDE);
+                }
                 let _ = ShowWindow(g, SW_HIDE);
                 let _ = ShowWindow(b, SW_HIDE);
                 continue;
@@ -425,15 +602,25 @@ pub fn sync() {
                     ROUND.with(|m| m.borrow_mut().insert(g.0 as isize, round));
                 }
             }
-            if in_place(h, g, b, f, r) {
+            if !c.0.is_null() {
+                update_cover(h);
+            }
+            let top = if c.0.is_null() { h } else { c };
+            let cover_ok = c.0.is_null() || (IsWindowVisible(c).as_bool() && rect_of(c) == f && GetWindow(h, GW_HWNDNEXT).unwrap_or_default() == c);
+            if cover_ok && in_place(top, g, b, f, r) {
                 continue;
             }
-            // Beide Ebenen in einem Rutsch einsortieren (ein Schritt für Windows, kein Zwischenbild).
-            let mut list: Vec<(HWND, HWND, RECT)> = Vec::with_capacity(2);
+            // Alle Ebenen in einem Rutsch einsortieren (ein Schritt für Windows, kein Zwischenbild).
+            let mut list: Vec<(HWND, HWND, RECT)> = Vec::with_capacity(3);
             let mut below = h;
+            if !c.0.is_null() {
+                // Abdeckung direkt unter Helium, Glas darunter.
+                list.push((c, h, f));
+                below = c;
+            }
             if !g.0.is_null() {
-                // hWndInsertAfter = Helium: Glas direkt unter Helium.
-                list.push((g, h, f));
+                // hWndInsertAfter = Helium (bzw. Abdeckung): Glas direkt darunter.
+                list.push((g, below, f));
                 below = g;
             }
             // Klick-Ebene darunter, in voller Fenstergröße.
@@ -451,7 +638,8 @@ fn rect_of(w: HWND) -> RECT {
     r
 }
 
-/// Sind Glas- (g, optional) und Klick-Ebene (b) schon da, wo sie hingehören?
+/// Sind Glas- (g, optional) und Klick-Ebene (b) schon da, wo sie hingehören? `h` = Fenster direkt
+/// darüber (Helium oder die Abdeckung).
 unsafe fn in_place(h: HWND, g: HWND, b: HWND, f: RECT, r: RECT) -> bool {
     let next = |w: HWND| GetWindow(w, GW_HWNDNEXT).unwrap_or_default();
     let ok_b = IsWindowVisible(b).as_bool() && rect_of(b) == r;
@@ -640,6 +828,22 @@ fn on_drag_move(b: HWND, d: &mut Drag) {
             r.bottom = (r.bottom + dy).max(r.top + MIN_H);
         }
         move_target(t, r);
+    }
+}
+
+/// Abdeckung: malt die Leistenfarbe, sonst wie die Klick-Ebene (Klicks gehen an Helium).
+unsafe extern "system" fn cover_proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => {
+            let mut r = RECT::default();
+            let _ = GetClientRect(w, &mut r);
+            let (key, _) = TINT.with(|t| t.get());
+            let br = CreateSolidBrush(COLORREF(key));
+            FillRect(HDC(wp.0 as *mut c_void), &r, br);
+            let _ = DeleteObject(br);
+            LRESULT(1)
+        }
+        _ => backing_proc(w, msg, wp, lp),
     }
 }
 

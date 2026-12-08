@@ -33,6 +33,7 @@ pub(crate) const HK_ESC: i32 = 3;
 pub(crate) const T_SCAN: usize = 1;
 pub(crate) const T_PICK: usize = 2;
 pub(crate) const T_RESTART: usize = 3;
+pub(crate) const T_PAGE: usize = 4;
 const HOST_CLASS: PCWSTR = w!("ZeniumGlassHost");
 
 /// Rückmeldungen an die Oberfläche (Zenium). Alle Aufrufe kommen im UI-Thread an.
@@ -118,6 +119,7 @@ pub(crate) fn refresh() {
         // Prozessliste nur, wenn kein Fenster gefunden wurde (Helium läuft evtl. ohne Fenster).
         let running = st.windows > 0 || system::helium_running();
         let ch = st != a.status || running != a.running;
+        arm_page_timer(a);
         a.status = st;
         a.running = running;
         // Windhawk-Modus: Mod während der Farbaufnahme pausieren (sonst sieht man das Glas statt der Farbe).
@@ -137,6 +139,44 @@ pub(crate) fn refresh() {
     if ch {
         changed();
     }
+}
+
+/// „Nur Startseite“: aufgeschobenes Ausschalten planen (Zeitgeber setzt keine Nachrichten ab,
+/// darf also innerhalb von `app` laufen).
+fn arm_page_timer(a: &mut App) {
+    if a.eng.off_pending {
+        a.eng.off_pending = false;
+        unsafe {
+            SetTimer(a.owner, T_PAGE, engine::OFF_DELAY_MS, None);
+        }
+    }
+}
+
+/// Titel eines Helium-Fensters mit Glas hat sich geändert (aus dem WinEvent-Hook).
+pub(crate) fn title_changed(h: HWND) {
+    let done = app(|a| {
+        if a.picking || !a.cfg.start_only {
+            return;
+        }
+        let cfg = a.cfg.clone();
+        a.eng.page_changed(h, &cfg);
+        arm_page_timer(a);
+    });
+    if done.is_none() {
+        // Gerade belegt (Wiedereintritt): gleich vollständig neu prüfen.
+        backing::rescan();
+    }
+}
+
+fn page_tick() {
+    unsafe {
+        let _ = KillTimer(owner(), T_PAGE);
+    }
+    app(|a| {
+        let cfg = a.cfg.clone();
+        a.eng.settle(&cfg);
+        arm_page_timer(a);
+    });
 }
 
 /// Einstellungen geändert: Aussehen anwenden, ggf. speichern, neu prüfen.
@@ -280,6 +320,12 @@ fn look_changed(ch: bool, save: bool) {
     }
 }
 
+/// Glas nur auf der Startseite der Tab-Manager-Erweiterung.
+pub fn set_start_only(on: bool) {
+    app(|a| a.cfg.start_only = on);
+    config_changed(true);
+}
+
 /// Classic (false) oder Windhawk-Modus (true).
 pub fn set_windhawk(on: bool) {
     app(|a| a.cfg.windhawk = on);
@@ -421,6 +467,7 @@ unsafe extern "system" fn host_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 }
                 T_PICK => picker::track(),
                 T_RESTART => restart_tick(),
+                T_PAGE => page_tick(),
                 _ => {}
             }
             LRESULT(0)

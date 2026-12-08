@@ -1,0 +1,38 @@
+/* Popup im Zenium-Stil: Kopf mit Akzent-Plakette, Kartengruppe, Abschnittstitel */
+
+body { width: 360px; padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 14px; }
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.badge {
+  display: grid; place-items: center; flex: none;
+  width: 36px; height: 36px; border-radius: 8px;
+  background: var(--accent);
+}
+.badge img { width: 22px; height: 22px; }
+header h1 { font: 600 15px/20px var(--font); }
+header .sub { color: var(--text2); font-size: 12px; line-height: 16px; }
+
+.icon-btn { width: 32px; min-height: 32px; padding: 0; border-color: transparent; background: transparent; }
+.icon-btn:hover { background: var(--nav-hover); }
+.icon-btn .gl { font-size: 16px; }
+
+.group > .row { padding: 10px 14px; min-height: 56px; }
+.group.pad { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+
+section h3 { margin: 0 2px 6px; }
+.buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.buttons button { justify-content: flex-start; text-align: left; }
+.pin .buttons { grid-template-columns: 1fr; }
+.pin p { word-break: break-all; }
+button.wide { width: 100%; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  min-height: 28px; padding: 3px 12px; border-radius: 14px;
+  font-size: 12px; line-height: 16px; font-weight: 400;
+}
+.chip[aria-pressed="true"] { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+.chip[aria-pressed="true"]:hover { background: var(--accent-hover); }
+
+.status { margin: 0 2px; }

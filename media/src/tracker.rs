@@ -10,14 +10,20 @@ use windows::Win32::Foundation::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::mainwin::{self, Verdict};
 use crate::win;
 
 pub const WM_TRACK_UPDATE: u32 = WM_APP + 10;
+/// Hauptfenster-Prüfung für ein Helium-Fenster ist fertig.
+pub const WM_TRACK_VERIFIED: u32 = WM_APP + 11;
 
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static NOTIFY: AtomicIsize = AtomicIsize::new(0);
 static PENDING: AtomicBool = AtomicBool::new(false);
 static FOREGROUND: AtomicBool = AtomicBool::new(false);
+/// Helium-Fenster, das den Fokus bekam, dessen Prüfung aber noch läuft: wird Ziel, sobald es
+/// als Hauptfenster bestätigt ist (und dann noch vorne ist).
+static WAIT_FG: AtomicIsize = AtomicIsize::new(0);
 
 /// Hat seit der letzten Abfrage ein anderes Fenster den Fokus bekommen?
 pub fn take_foreground_changed() -> bool {
@@ -104,6 +110,7 @@ pub fn set_contains(v: Vec<String>) {
 
 pub fn start(notify: HWND, contains: Vec<String>) {
     NOTIFY.store(notify.0 as isize, Ordering::Relaxed);
+    mainwin::set_notify(notify, WM_TRACK_VERIFIED);
     set_contains(contains);
     for (a, b) in [
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
@@ -163,9 +170,15 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, ev: u32, h: HWND, id_object
         }
         EVENT_SYSTEM_FOREGROUND => {
             FOREGROUND.store(true, Ordering::Relaxed);
-            // Wechselt der Nutzer in ein anderes Helium-Fenster, wandert der Player mit.
+            // Wechselt der Nutzer in ein anderes Helium-Hauptfenster, wandert der Player mit. Popups
+            // von Erweiterungen (Bitwarden …) und App-Fenster nicht: die haben keine Tableiste.
+            WAIT_FG.store(0, Ordering::Relaxed);
             if h != t && is_main(h) {
-                set_target(h);
+                match mainwin::verdict(h) {
+                    Verdict::Main => set_target(h),
+                    Verdict::Unknown => WAIT_FG.store(h.0 as isize, Ordering::Relaxed),
+                    Verdict::NotMain => {}
+                }
             }
             changed(); // aktiv/inaktiv kann die Farbe der Tableiste ändern
         }
@@ -202,8 +215,32 @@ fn is_content_child(h: HWND, t: HWND) -> bool {
 /// Regelmäßig aufgerufen, falls ein Ereignis verloren ging (z. B. Helium neu gestartet).
 pub fn refresh() {
     let t = target();
-    if t.is_invalid() || unsafe { !IsWindow(t).as_bool() || !IsWindowVisible(t).as_bool() } {
+    if t.is_invalid() || unsafe { !IsWindow(t).as_bool() || !IsWindowVisible(t).as_bool() } || mainwin::known(t) == Verdict::NotMain {
         pick();
+    }
+}
+
+/// Eine Hauptfenster-Prüfung ist fertig (Meldung aus dem Prüf-Thread, im Hauptthread).
+pub fn on_verified() {
+    let t = target();
+    // Fokus ging an ein Helium-Fenster, das jetzt als Hauptfenster bestätigt ist.
+    let w = win::hwnd(WAIT_FG.load(Ordering::Relaxed));
+    if !w.is_invalid() && mainwin::known(w) != Verdict::Unknown {
+        WAIT_FG.store(0, Ordering::Relaxed);
+        if w != t && mainwin::known(w) == Verdict::Main && unsafe { GetForegroundWindow() } == w && is_main(w) {
+            set_target(w);
+            changed();
+            return;
+        }
+    }
+    // Aktuelles Ziel ist doch kein Hauptfenster (z. B. beim Start war nur ein Popup oben): neu wählen.
+    // Ebenso, wenn noch keins da ist oder ein ungeprüftes Ziel inzwischen ein bestätigtes Hauptfenster
+    // vor sich hat.
+    if t.is_invalid() || mainwin::known(t) != Verdict::Main {
+        pick();
+        if target() != t {
+            changed();
+        }
     }
 }
 
@@ -219,11 +256,13 @@ fn pick() {
     unsafe {
         let _ = EnumWindows(Some(cb), LPARAM(&mut found as *mut _ as isize));
     }
-    let t = found
-        .iter()
-        .copied()
-        .find(|h| unsafe { !IsIconic(*h).as_bool() })
-        .or_else(|| found.first().copied())
+    // Fenster ohne Tableiste (Erweiterungs-Popups, App-Fenster) fallen raus. Bestätigte
+    // Hauptfenster vor noch ungeprüften; sichtbare vor minimierten.
+    let checked: Vec<(HWND, Verdict)> = found.iter().map(|&h| (h, mainwin::verdict(h))).filter(|x| x.1 != Verdict::NotMain).collect();
+    let open = |v: Verdict| checked.iter().find(|x| x.1 == v && unsafe { !IsIconic(x.0).as_bool() }).map(|x| x.0);
+    let t = open(Verdict::Main)
+        .or_else(|| open(Verdict::Unknown))
+        .or_else(|| checked.first().map(|x| x.0))
         .unwrap_or_default();
     set_target(t);
 }
@@ -270,8 +309,11 @@ fn is_main(h: HWND) -> bool {
         return false;
     }
     if unsafe { !IsIconic(h).as_bool() } {
+        // In DIP, nicht in Pixeln: bei 150 % Skalierung ist ein 380 DIP schmales Erweiterungs-Popup
+        // (Bitwarden) 570 Pixel breit und ging früher als Hauptfenster durch.
         let r = win::frame_bounds(h);
-        if r.right - r.left < 400 || r.bottom - r.top < 300 {
+        let sc = win::dpi_scale(h);
+        if ((r.right - r.left) as f64) < 450.0 * sc || ((r.bottom - r.top) as f64) < 300.0 * sc {
             return false;
         }
     }

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Zwei unsichtbare Zeichen am Ende: Zenium erkennt daran die Startseite (Glas nur auf der Startseite). Nicht entfernen. -->
+    <title>Neuer Tab&#x2063;&#x2060;</title>
+    <script src="boot.js"></script>
+    <link rel="stylesheet" href="newtab.css" />
+  </head>
+  <body>
+    <div id="bg" class="bg"></div>
+    <div id="bg-dim" class="bg-dim"></div>
+    <div class="page">
+      <div id="dock-top" class="dock dock-top"></div>
+      <main id="area" class="area">
+        <div class="guide guide-v" id="guide-v" hidden></div>
+        <div class="guide guide-h" id="guide-h" hidden></div>
+      </main>
+      <div id="dock-bottom" class="dock dock-bottom"></div>
+    </div>
+    <button id="edit-btn" class="edit-btn" type="button" title="Startseite anpassen" aria-label="Startseite anpassen"></button>
+    <div id="toolbar" class="w-toolbar" role="toolbar" aria-label="Element bearbeiten" hidden></div>
+    <aside id="panel" class="panel" aria-label="Startseite anpassen" hidden></aside>
+    <script type="module" src="newtab.js"></script>
+  </body>
+</html>

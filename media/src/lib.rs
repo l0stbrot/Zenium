@@ -7,6 +7,7 @@
 
 mod detect;
 mod dock;
+mod mainwin;
 mod media;
 pub mod render;
 pub mod settings;
@@ -288,6 +289,11 @@ pub fn source_name(id: &str) -> String {
 
 unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        tracker::WM_TRACK_VERIFIED => {
+            tracker::on_verified();
+            with_app(|a| a.dock.follow(&a.s, &a.g));
+            LRESULT(0)
+        }
         tracker::WM_TRACK_UPDATE => {
             tracker::clear_pending();
             with_app(|a| a.dock.follow(&a.s, &a.g));

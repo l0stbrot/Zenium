@@ -1,6 +1,6 @@
 [package]
 name = "zenium"
-version = "1.4.7"
+version = "1.5.1"
 edition = "2021"
 build = "build.rs"
 
