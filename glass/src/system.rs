@@ -144,7 +144,8 @@ pub fn patch_shortcuts(helium: &str, add: bool) -> usize {
             let args = buf_str(&abuf);
             let has = args.split_whitespace().any(|a| a == FLAG);
             let new_args = if add && !has {
-                if args.trim().is_empty() { FLAG.to_string() } else { format!("{} {}", args.trim(), FLAG) }
+                // Vorne einfügen: nach „--single-argument“ gilt alles als URL.
+                if args.trim().is_empty() { FLAG.to_string() } else { format!("{} {}", FLAG, args.trim()) }
             } else if !add && has {
                 args.split_whitespace().filter(|a| *a != FLAG).collect::<Vec<_>>().join(" ")
             } else {

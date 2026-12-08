@@ -2,7 +2,7 @@
 // @id              zenium-glass
 // @name            Zenium Glass for Helium
 // @description     Frosted-glass tab bar for the Helium browser, applied from inside Helium (Windhawk mode of Zenium)
-// @version         1.1.1
+// @version         1.1.2
 // @author          Zenium
 // @license         PolyForm-Noncommercial-1.0.0
 // @include         chrome.exe
@@ -1042,7 +1042,18 @@ BOOL Wh_ModInit() {
     LoadLook();
     if (g_addFlag && g_look.active &&
         cmd.find(L"--disable-direct-composition") == std::wstring::npos) {
-        g_cmdline = cmd + L" --disable-direct-composition";
+        // Direkt hinter dem Programmpfad einfügen, nie hinten anhängen: Links aus anderen
+        // Programmen starten Helium mit „--single-argument %1“, dann gilt alles danach als URL
+        // (sonst öffnet z. B. „https://…%20--disable-direct-composition“).
+        size_t end;
+        if (!cmd.empty() && cmd[0] == L'"') {
+            end = cmd.find(L'"', 1);
+            end = end == std::wstring::npos ? cmd.size() : end + 1;
+        } else {
+            end = cmd.find_first_of(L" \t");
+            if (end == std::wstring::npos) end = cmd.size();
+        }
+        g_cmdline = cmd.substr(0, end) + L" --disable-direct-composition" + cmd.substr(end);
         HMODULE kb = GetModuleHandleW(L"kernelbase.dll");
         void* target = kb ? (void*)GetProcAddress(kb, "GetCommandLineW") : nullptr;
         if (target) {
