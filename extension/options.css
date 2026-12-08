@@ -1,0 +1,145 @@
+/* Optionsseite im Zenium-Stil: Navigation links (wie das Zenium-Einstellungsfenster),
+   rechts Seitentitel und Karten. */
+
+body { padding: 0; }
+
+.layout {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 860px);
+  gap: 0 24px;
+  justify-content: center;
+  padding: 0 24px 64px 12px;
+  align-items: start;
+}
+
+/* ---------------------------------------------------------------- Navigation */
+
+.nav {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 0;
+  max-height: 100vh;
+  overflow: auto;
+}
+.nav-brand { display: flex; align-items: center; gap: 12px; padding: 2px 12px 18px; font-size: 15px; font-weight: 600; }
+.badge { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--accent); }
+.badge img { width: 20px; height: 20px; }
+
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 5px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 14px;
+}
+.nav-item .gl { font-size: 16px; width: 16px; text-align: center; }
+.nav-item:hover { background: var(--nav-hover); }
+.nav-item.active { background: var(--nav-sel); }
+.nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 11px;
+  width: 3px;
+  height: 16px;
+  border-radius: 1.5px;
+  background: var(--accent);
+}
+
+/* ---------------------------------------------------------------- Inhalt */
+
+main { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 20px; }
+
+.page-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 2px 2px 14px; }
+
+.card {
+  scroll-margin-top: 16px;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.card > h2, .card-head > h2 { font-size: 16px; line-height: 22px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+.stack { display: flex; flex-direction: column; }
+.stack > .row { min-height: 60px; padding: 10px 0; }
+.stack > .row + .row { border-top: 1px solid var(--divider); }
+.row.spaced { padding: 12px 0; border-top: 1px solid var(--divider); border-bottom: 1px solid var(--divider); }
+
+/* Windows 11: „Ein“/„Aus“ vor dem Schalter */
+.opt .switch { margin-left: 46px; }
+.opt .switch .track::before {
+  content: "Aus";
+  position: absolute;
+  right: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text);
+  font-size: 14px;
+}
+.opt .switch input:checked + .track::before { content: "Ein"; }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field > label { font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
+.val { color: var(--text2); font-variant-numeric: tabular-nums; }
+
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.toggles { padding: 2px 0 4px; }
+
+.inline { display: flex; gap: 8px; align-items: center; }
+.inline select { flex: 1; min-width: 0; }
+
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+code {
+  font-family: "Cascadia Mono", ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  background: var(--ctrl);
+  border: 1px solid var(--ctrl-border);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+/* gepinnte Tabs: jede Zeile eine kleine Karte */
+.pins { display: flex; flex-direction: column; gap: 4px; }
+.pin-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto;
+  gap: 10px;
+  align-items: center;
+  background: var(--ctrl);
+  border: 1px solid var(--ctrl-border);
+  border-radius: 6px;
+  padding: 8px 10px 8px 14px;
+}
+.pin-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-sub { color: var(--text2); font-size: 12px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-actions { display: flex; gap: 6px; }
+.pin-actions button { font-size: 12.5px; }
+.empty { color: var(--text2); font-size: 13px; padding: 6px 2px; }
+
+@media (max-width: 860px) {
+  .layout { grid-template-columns: minmax(0, 1fr); padding: 0 16px 48px; }
+  .nav { position: static; flex-direction: row; flex-wrap: wrap; max-height: none; padding: 14px 0 0; }
+  .nav-brand { width: 100%; padding-bottom: 8px; }
+  .nav-item { height: 34px; gap: 10px; }
+  .nav-item.active::before { left: 50%; top: auto; bottom: 0; width: 16px; height: 3px; margin-left: -8px; }
+  .grid3, .grid2 { grid-template-columns: 1fr; }
+  .pin-row { grid-template-columns: 1fr; }
+}

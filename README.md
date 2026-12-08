@@ -68,6 +68,15 @@ Under *Glass › Mode* you can choose how the glass effect is applied:
 
 Both modes use the same color-key method, so they have the same limits (see below).
 
+## Start page extension (optional)
+
+The folder [`extension/`](extension/) contains *Tab-Manager & Startseite*, a Manifest V3 extension for Helium
+(German UI): a customizable start page (background, clock, search, bookmarks, shortcuts, notes), pinned tabs
+that return to their start URL, tab sorting by category and picture-in-picture. Its background type
+*Durchsichtig (mit Zenium-Glas)* fills the page with the tab bar color so Zenium turns it into glass, and its
+title carries the start page marker described below. Install: `helium://extensions` → Developer mode →
+*Load unpacked* → select the `extension` folder. Details in [`extension/README.md`](extension/README.md).
+
 ## Start page only
 
 *Glass > Only on the start page* (new in 1.5) shows the glass only while the active tab is your start page.

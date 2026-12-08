@@ -1,0 +1,80 @@
+{
+  "manifest_version": 3,
+  "name": "Tab-Manager & Startseite",
+  "short_name": "Tab-Manager",
+  "version": "1.9.2",
+  "description": "Gepinnte Tabs springen beim Schließen auf ihre Start-URL zurück, Tabs werden nach Domain-Kategorie sortiert, und die Startseite ist frei gestaltbar: Hintergrund, Uhr, Suche, Lesezeichenleiste, Schnellzugriff, letzte Suchen, Notizen. Dazu Bild-in-Bild für Videos.",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "storage",
+    "bookmarks",
+    "topSites",
+    "favicon",
+    "search",
+    "activeTab",
+    "scripting",
+    "contextMenus"
+  ],
+  "optional_permissions": [
+    "history"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "action": {
+    "default_title": "Tab-Manager",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "sort-tabs": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Tabs im aktuellen Fenster jetzt sortieren"
+    },
+    "reset-pinned-tab": {
+      "suggested_key": {
+        "default": "Alt+Shift+R"
+      },
+      "description": "Aktiven gepinnten Tab auf seine Start-URL zurücksetzen"
+    },
+    "reset-all-pinned": {
+      "description": "Alle gepinnten Tabs auf ihre Start-URL zurücksetzen"
+    },
+    "set-pinned-home": {
+      "description": "Aktuelle URL des gepinnten Tabs als neue Start-URL festlegen"
+    },
+    "close-pinned-for-real": {
+      "description": "Gepinnten Tab wirklich schließen (ohne Wiederherstellung)"
+    },
+    "toggle-pip": {
+      "suggested_key": {
+        "default": "Alt+P"
+      },
+      "description": "Bild-in-Bild für das Video im aktuellen Tab ein/aus"
+    }
+  },
+  "optional_host_permissions": [
+    "<all_urls>"
+  ]
+}

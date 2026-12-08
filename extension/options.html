@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tab-Manager – Einstellungen</title>
+    <link rel="stylesheet" href="ui.css" />
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body class="opt">
+    <div class="layout">
+      <nav class="nav" aria-label="Bereiche">
+        <div class="nav-brand">
+          <span class="badge"><img src="icons/icon32.png" alt="" /></span>
+          <span>Tab-Manager</span>
+        </div>
+        <a class="nav-item" href="#sec-features"><i class="gl">&#xE71D;</i>Funktionen</a>
+        <a class="nav-item" href="#sec-pins"><i class="gl">&#xE718;</i>Gepinnte Tabs</a>
+        <a class="nav-item" href="#sec-sort"><i class="gl">&#xE8CB;</i>Sortierung</a>
+        <a class="nav-item" href="#sec-start"><i class="gl">&#xE80F;</i>Startseite</a>
+        <a class="nav-item" href="#sec-keys"><i class="gl">&#xE765;</i>Tastenkürzel</a>
+      </nav>
+      <main>
+        <header class="page-head">
+          <h1>Tab-Manager &amp; Startseite</h1>
+          <span class="status" id="status" role="status"></span>
+        </header>
+
+        <!-- ============================================================ Funktionen -->
+        <section class="card" id="sec-features">
+          <h2>Funktionen</h2>
+          <p class="muted small">Jede Funktion lässt sich einzeln ein- und ausschalten. Änderungen werden sofort gespeichert.</p>
+          <div class="stack">
+            <div class="row">
+              <label class="text" for="f-pinnedReset">
+                <div class="title">Gepinnte Tabs zurücksetzen</div>
+                <div class="desc">Schließt du einen gepinnten Tab, ist er danach wieder gepinnt – auf seiner Start-URL.</div>
+              </label>
+              <label class="switch"><input type="checkbox" id="f-pinnedReset" data-s="features.pinnedReset" /><span class="track"></span></label>
+            </div>
+            <div class="row">
+              <label class="text" for="f-pinnedStartupReset">
+                <div class="title">Gepinnte Tabs beim Browserstart zurücksetzen</div>
+                <div class="desc">Nach jedem Neustart des Browsers stehen alle gepinnten Tabs wieder auf ihrer Start-URL.</div>
+              </label>
+              <label class="switch"><input type="checkbox" id="f-pinnedStartupReset" data-s="features.pinnedStartupReset" /><span class="track"></span></label>
+            </div>
+            <div class="row">
+              <label class="text" for="f-sort">
+                <div class="title">Tabs sortieren</div>
+                <div class="desc">Ordnet Tabs nach Domain-Kategorie und Name (Tastenkürzel: Alt+Shift+S).</div>
+              </label>
+              <label class="switch"><input type="checkbox" id="f-sort" data-s="features.sort" /><span class="track"></span></label>
+            </div>
+            <div class="row">
+              <label class="text" for="f-groups">
+                <div class="title">Tab-Gruppen je Kategorie</div>
+                <div class="desc">Fasst Tabs beim Sortieren pro Kategorie in einer Tab-Gruppe zusammen. Wirkt nur zusammen mit „Tabs sortieren“.</div>
+              </label>
+              <label class="switch"><input type="checkbox" id="f-groups" data-s="features.groups" /><span class="track"></span></label>
+            </div>
+            <div class="row">
+              <label class="text" for="f-pip">
+                <div class="title">Bild-in-Bild</div>
+                <div class="desc">Holt das laufende Video in ein kleines schwebendes Fenster: Tastenkürzel Alt+P, Knopf im Popup oder Rechtsklick auf ein Video. Nochmal drücken schließt es.</div>
+              </label>
+              <label class="switch"><input type="checkbox" id="f-pip" data-s="features.pip" /><span class="track"></span></label>
+            </div>
+            <div class="row">
+              <label class="text" for="f-pipAuto">
+                <div class="title">Bild-in-Bild beim Tabwechsel</div>
+                <div class="desc">Wechselst du weg von einem Tab, in dem ein Video läuft, öffnet der Browser Bild-in-Bild selbst. Braucht Zugriff auf alle Seiten (wird beim Einschalten abgefragt) und klappt nur, wenn Helium diese Chromium-Funktion zulässt.</div>
+              </label>
+              <label class="switch"><input type="checkbox" id="f-pipAuto" /><span class="track"></span></label>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================================================ Gepinnte Tabs -->
+        <section class="card" id="sec-pins">
+          <div class="card-head">
+            <h2>Gepinnte Tabs</h2>
+            <div class="buttons">
+              <button id="pins-reset-all" class="primary">Alle zurücksetzen</button>
+              <button id="pins-refresh">Aktualisieren</button>
+            </div>
+          </div>
+          <p class="muted small">
+            Die Start-URL ist die Adresse, die ein Tab beim Anpinnen hatte. Hier kannst du sie ändern, einzelne Tabs zurücksetzen oder alle auf einmal.
+            Zum echten Schließen: Rechtsklick → „Lösen“, das Popup der Erweiterung oder ein eigenes Tastenkürzel (siehe unten).
+          </p>
+          <div id="pins" class="pins"></div>
+        </section>
+
+        <!-- ============================================================ Sortierung -->
+        <section class="card" id="sec-sort">
+          <h2>Sortierung</h2>
+          <div class="grid2">
+            <div class="field">
+              <label for="s-mode">Sortierreihenfolge</label>
+              <select id="s-mode" data-s="sort.mode">
+                <option value="category-name">Kategorie, dann Name</option>
+                <option value="name">Nur Name (Domain)</option>
+                <option value="category">Nur Kategorie (Reihenfolge innerhalb bleibt)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="s-fallback">Name für nicht zugeordnete Seiten</label>
+              <input type="text" id="s-fallback" data-s="sort.fallbackName" />
+            </div>
+          </div>
+
+          <div class="row spaced">
+            <label class="text" for="s-auto">
+              <div class="title">Automatisch sortieren</div>
+              <div class="desc">Sortiert, kurz nachdem sich Tabs oder ihre Adressen geändert haben. Gepinnte Tabs bleiben unverändert.</div>
+            </label>
+            <label class="switch"><input type="checkbox" id="s-auto" data-s="sort.auto" /><span class="track"></span></label>
+          </div>
+
+          <div class="grid2">
+            <div class="field">
+              <label for="s-delay">Wartezeit vor dem Sortieren <output class="val" data-unit=" ms"></output></label>
+              <input type="range" id="s-delay" min="300" max="10000" step="100" data-s="sort.delayMs" />
+            </div>
+            <div class="field">
+              <label for="s-min">Gruppe ab so vielen Tabs <output class="val" data-unit=""></output></label>
+              <input type="range" id="s-min" min="1" max="8" step="1" data-s="sort.minGroupSize" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="s-cats">Kategorien</label>
+            <textarea id="s-cats" rows="11" spellcheck="false" data-s="sort.categories"></textarea>
+            <p class="muted small">
+              Eine Kategorie pro Zeile: <code>Name: regel, regel, …</code> – die Reihenfolge der Zeilen ist die Sortierreihenfolge.
+              Regeln: <code>domain.de</code> (inkl. Subdomains), <code>sub.domain.de</code>, <code>domain.de/pfad</code>, <code>*.edu</code>
+              oder <code>schema://</code> für Browser-Seiten. Bei mehreren Treffern gewinnt die spezifischste Regel. Zeilen mit <code>#</code> sind Kommentare.
+            </p>
+            <div class="buttons">
+              <span class="muted small" id="cat-count"></span>
+              <button id="cats-reset">Standard wiederherstellen</button>
+            </div>
+          </div>
+
+          <div class="buttons">
+            <button class="primary" id="sort-now">Jetzt sortieren</button>
+            <button id="ungroup-now">Kategorie-Gruppen auflösen</button>
+          </div>
+        </section>
+
+        <!-- ============================================================ Startseite -->
+        <section class="card" id="sec-start">
+          <h2>Startseite</h2>
+          <p class="muted small">
+            Hintergrund, Uhr, Begrüßung, Suche, Lesezeichenleiste, Schnellzugriff und Notizen stellst du direkt auf der Startseite ein.
+            Öffne einen neuen Tab und fahre mit der Maus in die rechte untere Ecke, dort erscheint der Anpassen-Knopf. Oder direkt hier:
+          </p>
+          <div class="stack">
+            <div class="row">
+              <label class="text" for="p-avoidOverlap">
+                <div class="title">Kein Überlappen bei kleinem Fenster</div>
+                <div class="desc">Wird das Fenster zu klein, werden Uhr, Suche, Kacheln und Co. gleichmäßig kleiner, statt sich zu überlappen. Deine gespeicherten Positionen bleiben unverändert.</div>
+              </label>
+              <label class="switch"><input type="checkbox" id="p-avoidOverlap" data-s="page.avoidOverlap" /><span class="track"></span></label>
+            </div>
+            <div class="row">
+              <label class="text" for="p-overlapPush">
+                <div class="title">Dabei zuerst ausweichen</div>
+                <div class="desc">Optional: Die Elemente schieben sich erst auseinander und werden nur kleiner, wenn der Platz dann immer noch nicht reicht. Wirkt nur, wenn „Kein Überlappen“ an ist.</div>
+              </label>
+              <label class="switch"><input type="checkbox" id="p-overlapPush" data-s="page.overlapPush" /><span class="track"></span></label>
+            </div>
+          </div>
+          <div class="buttons"><button class="primary" id="open-newtab">Startseite anpassen</button></div>
+        </section>
+
+        <section class="card" id="sec-keys">
+          <h2>Tastenkürzel</h2>
+          <p class="muted small">
+            Vorgeschlagen sind Alt+Shift+S (sortieren), Alt+Shift+R (gepinnten Tab zurücksetzen) und Alt+P (Bild-in-Bild). Für „Start-URL setzen“ und
+            „Gepinnten Tab wirklich schließen“ kannst du eigene Kürzel auf der Seite
+            <code>helium://extensions/shortcuts</code> vergeben (Adresse in die Adressleiste kopieren).
+          </p>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>
