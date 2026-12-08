@@ -2,6 +2,7 @@
 // Jedes Element rendert in einen eigenen Container (body) und kennt nur seine eigene Konfiguration.
 
 import { fontCss, WIDGET_LABELS } from './shared.js';
+import { t } from './i18n.js';
 
 // ================================================================ DOM-Helfer
 
@@ -176,7 +177,7 @@ export function openMenu(anchor, nodes, opts, level = 0) {
         'button',
         { class: 'menu-item menu-folder', type: 'button', role: 'menuitem', 'aria-haspopup': 'true', 'aria-expanded': 'false' },
         icon('folder', 'ico fav'),
-        h('span', { text: n.title || '(ohne Name)' }),
+        h('span', { text: n.title || t('(ohne Name)') }),
         icon('chevronRight', 'ico sub')
       );
       const open = () => {
@@ -201,7 +202,7 @@ export function openMenu(anchor, nodes, opts, level = 0) {
       h(
         'button',
         {
-          class: 'menu-item',
+          class: 'menu-item menu-all',
           type: 'button',
           onclick: () => {
             closeMenus();
@@ -259,17 +260,17 @@ function fmtDate(cfg, d) {
 
 function gruss(d) {
   const hr = d.getHours();
-  if (hr >= 5 && hr < 11) return 'Guten Morgen';
-  if (hr >= 11 && hr < 18) return 'Guten Tag';
-  if (hr >= 18 && hr < 23) return 'Guten Abend';
-  return 'Gute Nacht';
+  if (hr >= 5 && hr < 11) return t('Guten Morgen');
+  if (hr >= 11 && hr < 18) return t('Guten Tag');
+  if (hr >= 18 && hr < 23) return t('Guten Abend');
+  return t('Gute Nacht');
 }
 
 export function greetingText(cfg, d = new Date()) {
-  let t = String(cfg.template || '{gruss}');
+  let text = String(cfg.template || '{greeting}');
   const name = String(cfg.name || '').trim();
-  if (!name) t = t.replace(/[\s,]*\{name\}/g, '');
-  return t.replace(/\{gruss\}/g, gruss(d)).replace(/\{name\}/g, name).trim();
+  if (!name) text = text.replace(/[\s,]*\{name\}/g, '');
+  return text.replace(/\{(greeting|gruss)\}/g, gruss(d)).replace(/\{name\}/g, name).trim();
 }
 
 const scaleResize = (cfg, dir) => ({ scale: clamp((cfg.scale || 100) + dir * 10, 50, 300) });
@@ -598,7 +599,7 @@ export const WIDGETS = {
           'button',
           { class: 'bm-item bm-folder', type: 'button', title: n.title || '', 'aria-haspopup': 'true', 'aria-expanded': 'false' },
           icon('folder', 'ico bm-ico'),
-          h('span', { class: 'bm-label', text: n.title || '(ohne Name)' })
+          h('span', { class: 'bm-label', text: n.title || t('(ohne Name)') })
         );
         b.addEventListener('click', () => {
           if (menuStack.length && menuStack[0].anchor === b) closeMenus();

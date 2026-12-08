@@ -1,7 +1,7 @@
-# Tab-Manager & Startseite
+# Tab Manager & Start Page
 
-Extension for Helium (and other Chromium browsers, Manifest V3). The user interface is in German;
-German labels are quoted below with their meaning in English.
+Extension for Helium (and other Chromium browsers, Manifest V3). The interface is available in **English** (default for new installs) and **German**. Switch it under
+Settings → Language; the page reloads. Existing installs from before version 1.10.0 stay on German.
 
 ## Install / update
 
@@ -14,13 +14,13 @@ German labels are quoted below with their meaning in English.
 ## Start page
 
 Everything is set up directly on the start page: in a new tab, move the mouse to the **bottom right corner**
-and click the slider icon (or use "Startseite anpassen …" / customize start page in the extension popup).
+and click the slider icon (or use "Customize start page …" in the extension popup).
 
 In edit mode:
 - **Click and drag elements** to move them. They snap to the edges, the center and other elements
   (hold Alt to move freely). Arrow keys move in small steps, with Shift in large steps.
 - The **toolbar** above the selected element: smaller, larger, hide, settings.
-- **Esc** or "Fertig" (done) ends editing.
+- **Esc** or "Done" ends editing.
 
 Elements (each can be turned on and off, also with the switches in the popup):
 
@@ -29,7 +29,7 @@ Elements (each can be turned on and off, also with the switches in the popup):
 | Background | automatic light/dark, color, gradient, own image (upload) or image URL, see-through (with Zenium glass); image fit, blur, dimming |
 | Appearance | color scheme, text and accent color, font, glass/solid backing with opacity and blur, opacity of menus and panel, corner radius, text shadow, edge margin |
 | Clock | 12/24 h, seconds, date format, language, own font, size, weight, letter spacing, color, opacity |
-| Greeting | "Guten Morgen/Tag/Abend, Name" (good morning/afternoon/evening), text freely editable |
+| Greeting | "Good morning/afternoon/evening, Name", text freely editable (`{greeting}` and `{name}` placeholders) |
 | Search | browser default search or Google/DuckDuckGo/Bing/Ecosia/Startpage/Brave/Perplexity/custom URL, open addresses directly, suggestions from bookmarks and recent searches/visited pages, below the search field optionally recent searches, recently visited pages or both (reachable with Tab), width |
 | Bookmarks bar | docked top/bottom or free, any folder, icon + name / icons only / names only, folders as menus, » overflow |
 | Quick access | most visited pages or own links, count, columns, shape, names |
@@ -39,24 +39,24 @@ Elements (each can be turned on and off, also with the switches in the popup):
 Every element also has its own **opacity** and, if wanted, its own **backing opacity**.
 
 **Recent searches:** searches made with the start page's search field are remembered. With the source
-"Zusätzlich aus dem Browserverlauf" (additionally from the browser history), searches from the address bar appear too
+"Searches: additionally from the browser history", searches from the address bar appear too
 (Google, Bing, DuckDuckGo, Ecosia, Startpage, Brave, Perplexity, Kagi, Yahoo, Qwant, YouTube; last 30 days). For this
 the browser asks once for the "read history" permission; the data stays on the computer. Remove entries with the ×
-on hover, the whole list under "Anpassen → Letzte Suchen" (customize → recent searches).
+on hover, the whole list under "Customize → Recent searches".
 
-Under "Layout & Sicherung" (layout & backup) you can reset positions and export all settings (including notes and
+Under "Layout & backup" you can reset positions and export all settings (including notes and
 image) to a file and import them again.
 
 ## Tab features (each can be switched on/off in the popup or the settings)
 
 - **Reset pinned tabs**: if you close a pinned tab, it comes straight back pinned, at the same place, on its start URL
   (the URL it had when it was pinned).
-  To really close it: right click → "Lösen" (unpin), the "Wirklich schließen" (really close) button in the popup or a
+  To really close it: right click → "Unpin", the "Close for real" button in the popup or a
   keyboard shortcut of your own.
 - **Pinned tabs are kept permanently, also with several windows**: if you close a window with pinned tabs while other
   windows stay open, its pinned tabs move to the last active window after about 2 seconds (no duplicates). If the
   browser does not restore a window at startup (for example because it was closed on its own before quitting), the
-  extension recreates the missing pinned tabs. A pinned tab is only removed for good with "Lösen" or "Wirklich schließen".
+  extension recreates the missing pinned tabs. A pinned tab is only removed for good with "Unpin" or "Close for real".
 - **Reset at browser start**: after every browser restart all pinned tabs are back on their start URL. This also
   happens when the extension is reloaded or updated.
 - **Reset all pinned tabs** at any time with a button: in the popup ("Gepinnte Tabs zurücksetzen"), in the settings
@@ -90,6 +90,15 @@ In the customize panel under "Darstellung" (appearance), **Zenium-Stil → Über
 If the window gets too small, clock, search, quick access and so on do not overlap: all freely placed elements shrink evenly (down to 30 %), their positions stay. Your preferred position and size are always what is saved.
 On by default, can be turned off in the customize panel (appearance) and on the settings page (start page).
 Optional "Dabei zuerst ausweichen" (move aside first, off by default): the elements first move apart and only shrink if that is not enough.
+
+## Language (since 1.10.0)
+
+English is the default for new installs; German is available under Settings → Language. Texts are written in
+German in the source and translated by `i18n.js` (dictionary in `i18n-en.js`), so German needs no translation
+step. The extension name and shortcut descriptions follow the browser language (`_locales/`). Switching the
+language also switches text defaults that still have the old default (category list, "Other"/"Sonstiges",
+greeting template, search placeholder). Your own texts are kept. The date format of the clock has its own
+language setting on the start page.
 
 ## Keyboard shortcuts
 

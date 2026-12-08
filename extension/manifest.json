@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Tab-Manager & Startseite",
-  "short_name": "Tab-Manager",
-  "version": "1.9.2",
-  "description": "Gepinnte Tabs springen beim Schließen auf ihre Start-URL zurück, Tabs werden nach Domain-Kategorie sortiert, und die Startseite ist frei gestaltbar: Hintergrund, Uhr, Suche, Lesezeichenleiste, Schnellzugriff, letzte Suchen, Notizen. Dazu Bild-in-Bild für Videos.",
+  "name": "__MSG_extName__",
+  "short_name": "__MSG_extShortName__",
+  "version": "1.10.0",
+  "description": "__MSG_extDescription__",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon16.png",
@@ -34,7 +34,7 @@
     "newtab": "newtab.html"
   },
   "action": {
-    "default_title": "Tab-Manager",
+    "default_title": "__MSG_actionTitle__",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",
@@ -50,31 +50,32 @@
       "suggested_key": {
         "default": "Alt+Shift+S"
       },
-      "description": "Tabs im aktuellen Fenster jetzt sortieren"
+      "description": "__MSG_cmdSort__"
     },
     "reset-pinned-tab": {
       "suggested_key": {
         "default": "Alt+Shift+R"
       },
-      "description": "Aktiven gepinnten Tab auf seine Start-URL zurücksetzen"
+      "description": "__MSG_cmdReset__"
     },
     "reset-all-pinned": {
-      "description": "Alle gepinnten Tabs auf ihre Start-URL zurücksetzen"
+      "description": "__MSG_cmdResetAll__"
     },
     "set-pinned-home": {
-      "description": "Aktuelle URL des gepinnten Tabs als neue Start-URL festlegen"
+      "description": "__MSG_cmdSetHome__"
     },
     "close-pinned-for-real": {
-      "description": "Gepinnten Tab wirklich schließen (ohne Wiederherstellung)"
+      "description": "__MSG_cmdClose__"
     },
     "toggle-pip": {
       "suggested_key": {
         "default": "Alt+P"
       },
-      "description": "Bild-in-Bild für das Video im aktuellen Tab ein/aus"
+      "description": "__MSG_cmdPip__"
     }
   },
   "optional_host_permissions": [
     "<all_urls>"
-  ]
+  ],
+  "default_locale": "en"
 }

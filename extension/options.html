@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Tab-Manager – Einstellungen</title>
+    <script src="i18n-boot.js"></script>
     <link rel="stylesheet" href="ui.css" />
     <link rel="stylesheet" href="options.css" />
   </head>
@@ -14,6 +15,7 @@
           <span class="badge"><img src="icons/icon32.png" alt="" /></span>
           <span>Tab-Manager</span>
         </div>
+        <a class="nav-item" href="#sec-lang"><i class="gl">&#xE774;</i>Sprache</a>
         <a class="nav-item" href="#sec-features"><i class="gl">&#xE71D;</i>Funktionen</a>
         <a class="nav-item" href="#sec-pins"><i class="gl">&#xE718;</i>Gepinnte Tabs</a>
         <a class="nav-item" href="#sec-sort"><i class="gl">&#xE8CB;</i>Sortierung</a>
@@ -25,6 +27,19 @@
           <h1>Tab-Manager &amp; Startseite</h1>
           <span class="status" id="status" role="status"></span>
         </header>
+
+        <!-- ============================================================ Sprache -->
+        <section class="card" id="sec-lang">
+          <h2>Sprache</h2>
+          <p class="muted small">Sprache der Erweiterung (Popup, Einstellungen, Startseite). Das Datumsformat der Uhr auf der Startseite hat eine eigene Spracheinstellung.</p>
+          <div class="field">
+            <label for="lang-select">Sprache der Oberfläche</label>
+            <select id="lang-select" data-u>
+              <option value="en">English</option>
+              <option value="de">Deutsch</option>
+            </select>
+          </div>
+        </section>
 
         <!-- ============================================================ Funktionen -->
         <section class="card" id="sec-features">

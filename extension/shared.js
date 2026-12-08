@@ -1,5 +1,7 @@
 // Gemeinsame Helfer für Hintergrund-Skript, Popup, Optionen und Startseite.
 
+import { initLang, getLang } from './i18n.js';
+
 // ================================================================ Kategorien (Sortierung)
 
 export const CATEGORY_COLORS = ['blue', 'green', 'purple', 'orange', 'cyan', 'pink', 'yellow', 'red', 'grey'];
@@ -7,7 +9,7 @@ export const CATEGORY_COLORS = ['blue', 'green', 'purple', 'orange', 'cyan', 'pi
 // Format: "Kategorie: regel1, regel2, ..."  (eine Kategorie pro Zeile, Reihenfolge = Sortierreihenfolge)
 // Regeln: domain.tld (inkl. Subdomains), sub.domain.tld, domain.tld/pfad, *.edu, oder "schema://" für Browser-Seiten.
 // Bei mehreren Treffern gewinnt die spezifischste (längste) Regel. Zeilen mit # sind Kommentare.
-export const DEFAULT_CATEGORIES = `KI: claude.ai, anthropic.com, chatgpt.com, openai.com, gemini.google.com, perplexity.ai, mistral.ai, huggingface.co
+export const DEFAULT_CATEGORIES_DE = `KI: claude.ai, anthropic.com, chatgpt.com, openai.com, gemini.google.com, perplexity.ai, mistral.ai, huggingface.co
 IT & Admin: intune.microsoft.com, entra.microsoft.com, portal.azure.com, admin.microsoft.com, admin.exchange.microsoft.com, security.microsoft.com, learn.microsoft.com, serverfault.com, superuser.com
 Entwicklung: github.com, gitlab.com, stackoverflow.com, developer.mozilla.org, npmjs.com, codepen.io, localhost, 127.0.0.1
 Büro & Mail: mail.google.com, docs.google.com, drive.google.com, calendar.google.com, outlook.office.com, outlook.live.com, office.com, onedrive.live.com, notion.so
@@ -16,6 +18,19 @@ Medien: youtube.com, twitch.tv, spotify.com, netflix.com, soundcloud.com, primev
 Shopping: amazon.de, amazon.com, ebay.de, ebay.com, kleinanzeigen.de, aliexpress.com, idealo.de, mediamarkt.de, notebooksbilliger.de
 Nachrichten: spiegel.de, tagesschau.de, zeit.de, heise.de, golem.de, computerbase.de, bbc.com
 Browser: helium://, chrome://, chrome-extension://, about:`;
+
+export const DEFAULT_CATEGORIES_EN = `AI: claude.ai, anthropic.com, chatgpt.com, openai.com, gemini.google.com, perplexity.ai, mistral.ai, huggingface.co
+IT & Admin: learn.microsoft.com, portal.azure.com, admin.microsoft.com, serverfault.com, superuser.com
+Development: github.com, gitlab.com, stackoverflow.com, developer.mozilla.org, npmjs.com, codepen.io, localhost, 127.0.0.1
+Office & Mail: mail.google.com, docs.google.com, drive.google.com, calendar.google.com, outlook.office.com, outlook.live.com, office.com, onedrive.live.com, notion.so
+Social: tiktok.com, instagram.com, facebook.com, x.com, twitter.com, reddit.com, linkedin.com, discord.com, threads.net, web.whatsapp.com, telegram.org
+Media: youtube.com, twitch.tv, spotify.com, netflix.com, soundcloud.com, primevideo.com, disneyplus.com
+Shopping: amazon.com, amazon.co.uk, ebay.com, etsy.com, aliexpress.com, walmart.com, bestbuy.com
+News: bbc.com, theguardian.com, nytimes.com, reuters.com, theverge.com, arstechnica.com, techcrunch.com, news.ycombinator.com
+Browser: helium://, chrome://, chrome-extension://, about:`;
+
+export const defaultCategories = (lang = getLang()) => (lang === 'de' ? DEFAULT_CATEGORIES_DE : DEFAULT_CATEGORIES_EN);
+
 
 // ================================================================ Schriften & Suche
 
@@ -86,8 +101,8 @@ export const DEFAULT_SETTINGS = {
     auto: false,
     delayMs: 1500,
     minGroupSize: 2,
-    fallbackName: 'Sonstiges',
-    categories: DEFAULT_CATEGORIES
+    fallbackName: 'Other',
+    categories: DEFAULT_CATEGORIES_EN
   },
 
   // Startseite: allgemeine Darstellung
@@ -139,14 +154,14 @@ export const DEFAULT_SETTINGS = {
     },
     greeting: {
       enabled: false, x: 50, y: 10, scale: 100, opacity: 100,
-      name: '', template: '{gruss}, {name}'
+      name: '', template: '{greeting}, {name}'
     },
     search: {
       enabled: true, x: 50, y: 52, scale: 100,
       opacity: 100, ownSurface: false, surfaceOpacity: 55,
       width: 560,
       engine: 'default', customUrl: '',
-      placeholder: 'Suchen oder Adresse eingeben',
+      placeholder: 'Search or enter address',
       newTab: false, directUrl: true, suggestBookmarks: true, autofocus: true,
       remember: true,       // Suchbegriffe für „Letzte Suchen“ merken
       showRecent: true,     // letzte Suchen unter dem Suchfeld anzeigen
@@ -270,17 +285,57 @@ export function zeniumLook(dark) {
   };
 }
 
+// Textwerte, die je Sprache einen anderen Standard haben (Pfad -> Wert)
+const langDefaults = (lang) =>
+  lang === 'de'
+    ? {
+        'sort.fallbackName': 'Sonstiges',
+        'sort.categories': DEFAULT_CATEGORIES_DE,
+        'widgets.greeting.template': '{gruss}, {name}',
+        'widgets.search.placeholder': 'Suchen oder Adresse eingeben'
+      }
+    : {
+        'sort.fallbackName': 'Other',
+        'sort.categories': DEFAULT_CATEGORIES_EN,
+        'widgets.greeting.template': '{greeting}, {name}',
+        'widgets.search.placeholder': 'Search or enter address'
+      };
+
+/** Standardeinstellungen in der gewählten Sprache. */
+export function defaultSettings(lang = getLang()) {
+  const d = clone(DEFAULT_SETTINGS);
+  for (const [path, value] of Object.entries(langDefaults(lang))) setPath(d, path, value);
+  return d;
+}
+
 export function mergeSettings(stored) {
-  return deepMerge(DEFAULT_SETTINGS, migrate(stored));
+  return deepMerge(defaultSettings(), migrate(stored));
 }
 
 export async function getSettings() {
+  await initLang();
   const { settings } = await chrome.storage.local.get('settings');
   return mergeSettings(settings);
 }
 
-export function saveSettings(settings) {
+export async function saveSettings(settings) {
+  await initLang();
   return chrome.storage.local.set({ settings });
+}
+
+/** Sprache wechseln. Texte, die noch dem Standard der alten Sprache entsprechen, wechseln mit. */
+export async function setLanguage(next) {
+  await initLang();
+  const cur = getLang();
+  if (next === cur) return;
+  const { settings } = await chrome.storage.local.get('settings');
+  if (settings) {
+    const oldD = langDefaults(cur);
+    const newD = langDefaults(next);
+    for (const path of Object.keys(oldD)) if (getPath(settings, path) === oldD[path]) setPath(settings, path, newD[path]);
+    await chrome.storage.local.set({ settings });
+  }
+  await chrome.storage.local.set({ lang: next });
 }
 
 export async function patchSettings(section, patch) {
@@ -394,5 +449,5 @@ export function siteName(urlString) {
 }
 
 export function categoryName(index, cats, fallbackName) {
-  return index >= 0 && index < cats.length ? cats[index].name : fallbackName || 'Sonstiges';
+  return index >= 0 && index < cats.length ? cats[index].name : fallbackName || (getLang() === 'de' ? 'Sonstiges' : 'Other');
 }

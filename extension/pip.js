@@ -5,6 +5,8 @@
 // Eine Erweiterung darf PiP nur nach einer Nutzeraktion öffnen (Kürzel, Klick). Deshalb wird
 // das Skript direkt aus diesen Ereignissen heraus eingeschleust.
 
+import { t } from './i18n.js';
+
 const AUTO_ID = 'helium-pip-auto';
 const MENU_ID = 'helium-pip-video';
 export const PIP_ORIGINS = { origins: ['<all_urls>'] };
@@ -59,7 +61,7 @@ export async function togglePip(tabId, frameId, srcUrl) {
 export function syncPipMenu(enabled) {
   chrome.contextMenus.remove(MENU_ID, () => {
     void chrome.runtime.lastError;
-    if (enabled) chrome.contextMenus.create({ id: MENU_ID, title: 'Bild-in-Bild', contexts: ['video'] }, () => void chrome.runtime.lastError);
+    if (enabled) chrome.contextMenus.create({ id: MENU_ID, title: t('Bild-in-Bild'), contexts: ['video'] }, () => void chrome.runtime.lastError);
   });
 }
 

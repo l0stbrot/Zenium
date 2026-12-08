@@ -1,0 +1,32 @@
+{
+  "extName": {
+    "message": "Tab-Manager & Startseite"
+  },
+  "extShortName": {
+    "message": "Tab-Manager"
+  },
+  "extDescription": {
+    "message": "Gepinnte Tabs springen beim Schließen auf ihre Start-URL zurück, Tabs werden nach Domain-Kategorie sortiert, und die Startseite ist frei gestaltbar: Hintergrund, Uhr, Suche, Lesezeichenleiste, Schnellzugriff, letzte Suchen, Notizen. Dazu Bild-in-Bild für Videos."
+  },
+  "actionTitle": {
+    "message": "Tab-Manager"
+  },
+  "cmdSort": {
+    "message": "Tabs im aktuellen Fenster jetzt sortieren"
+  },
+  "cmdReset": {
+    "message": "Aktiven gepinnten Tab auf seine Start-URL zurücksetzen"
+  },
+  "cmdResetAll": {
+    "message": "Alle gepinnten Tabs auf ihre Start-URL zurücksetzen"
+  },
+  "cmdSetHome": {
+    "message": "Aktuelle URL des gepinnten Tabs als neue Start-URL festlegen"
+  },
+  "cmdClose": {
+    "message": "Gepinnten Tab wirklich schließen (ohne Wiederherstellung)"
+  },
+  "cmdPip": {
+    "message": "Bild-in-Bild für das Video im aktuellen Tab ein/aus"
+  }
+}
