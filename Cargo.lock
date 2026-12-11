@@ -245,7 +245,6 @@ name = "zenium-glass"
 version = "1.0.2"
 dependencies = [
  "windows",
- "windows-core",
 ]
 
 [[package]]

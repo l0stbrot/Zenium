@@ -3,13 +3,6 @@
 // "durch" Helium hindurch. Diese Ebene (Deckkraft 1/255, praktisch unsichtbar) fängt sie
 // auf, fragt Helium per WM_NCHITTEST, was an dieser Stelle wäre (Titelleiste, Rand,
 // Fensterknopf), und startet dann bei Helium das Verschieben bzw. Größe ändern.
-//
-// Ziehen und Ablegen (OLE-Drag&Drop: Lesezeichen in Ordner, Links, Dateien) läuft nicht über
-// Mausnachrichten, die man weiterreichen könnte. Windows sucht das Ziel selbst mit
-// WindowFromPoint, und an den durchsichtigen Stellen ist das diese Ebene statt Helium. Deshalb
-// ist hier ein Drop-Ziel angemeldet, das nur eines tut: Sobald ein Ziehvorgang über die Ebene
-// kommt, wird Helium bis zum Loslassen der Maustaste ganz deckend (Farbschlüssel aus). Ab der
-// nächsten Mausbewegung bekommt Helium den Ziehvorgang selbst, überall.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -18,11 +11,7 @@ use windows::core::w;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::core::implement;
-use windows::Win32::System::Com::IDataObject;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Ole::*;
-use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -59,10 +48,6 @@ thread_local! {
     static RESCAN_PENDING: Cell<bool> = const { Cell::new(false) };
     // „Nur Startseite“: Helium-Fenster -> Abdeckung hinter dem Seitenbereich.
     static COVERS: RefCell<HashMap<isize, Cover>> = RefCell::new(HashMap::new());
-    // Während eines Ziehvorgangs deckend gemachte Helium-Fenster -> ihr Farbschlüssel.
-    static DRAG_OPEN: RefCell<HashMap<isize, u32>> = RefCell::new(HashMap::new());
-    // Fenster, an dem der Zeitgeber fürs Ende des Ziehvorgangs läuft (0 = keiner).
-    static DRAG_TIMER_WND: Cell<isize> = const { Cell::new(0) };
 }
 
 /// Deckende Fläche in Leistenfarbe zwischen Helium und Glas, genau hinter den sichtbaren
@@ -91,8 +76,6 @@ fn hw(v: isize) -> HWND {
 pub fn init(notify: HWND) {
     NOTIFY.with(|n| n.set(notify.0 as isize));
     unsafe {
-        // Für RegisterDragDrop nötig (der Thread ist bereits STA, dann nur ein Zähler mehr).
-        let _ = OleInitialize(None);
         let wc = WNDCLASSW {
             style: CS_DBLCLKS,
             lpfnWndProc: Some(backing_proc),
@@ -126,7 +109,6 @@ pub fn init(notify: HWND) {
 }
 
 pub fn shutdown() {
-    drag_restore_all();
     set_targets(&[], &[], 0, false);
     HOOKS.with(|v| {
         for h in v.borrow_mut().drain(..) {
@@ -380,11 +362,7 @@ pub fn set_targets(layers: &[HWND], watch: &[HWND], pid: u32, titles: bool) {
         c.retain(|h, cv| {
             let keep = want.contains(h);
             if !keep {
-                if DRAG_TIMER_WND.with(|t| t.get()) == cv.w {
-                    drag_restore_all();
-                }
                 unsafe {
-                    let _ = RevokeDragDrop(hw(cv.w));
                     let _ = DestroyWindow(hw(cv.w));
                 }
             }
@@ -442,7 +420,6 @@ fn create_cover(target: HWND) -> Option<HWND> {
         )
         .ok()?;
         SetWindowLongPtrW(c, GWLP_USERDATA, target.0 as isize);
-        register_drop(c);
         let none: u32 = 0xFFFF_FFFE;
         let _ = DwmSetWindowAttribute(c, DWMWA_BORDER_COLOR, &none as *const _ as *const c_void, 4);
         // Leere Region: unsichtbar, bis eine Seite abgedeckt werden soll.
@@ -518,14 +495,7 @@ fn update_cover(target: HWND) {
 
 fn destroy_pair(b: isize, g: isize) {
     ROUND.with(|r| r.borrow_mut().remove(&g));
-    for w in [b, g] {
-        if w != 0 && DRAG_TIMER_WND.with(|c| c.get()) == w {
-            drag_restore_all();
-        }
-    }
     unsafe {
-        let _ = RevokeDragDrop(hw(g));
-        let _ = RevokeDragDrop(hw(b));
         let _ = DestroyWindow(hw(g));
         let _ = DestroyWindow(hw(b));
     }
@@ -554,7 +524,6 @@ fn create_glass(target: HWND) -> Option<HWND> {
         )
         .ok()?;
         SetWindowLongPtrW(g, GWLP_USERDATA, target.0 as isize);
-        register_drop(g);
         // Kein heller Windows-11-Rahmen um die Glas-Ebene.
         let none: u32 = 0xFFFF_FFFE;
         let _ = DwmSetWindowAttribute(g, DWMWA_BORDER_COLOR, &none as *const _ as *const c_void, 4);
@@ -586,7 +555,6 @@ fn create_click_layer(target: HWND) -> Option<HWND> {
         // Deckkraft 1 statt 0: bei 0 bekäme das Fenster keine Mausklicks.
         let _ = SetLayeredWindowAttributes(b, COLORREF(0), 1, LWA_ALPHA);
         SetWindowLongPtrW(b, GWLP_USERDATA, target.0 as isize);
-        register_drop(b);
         Some(b)
     }
 }
@@ -881,10 +849,6 @@ unsafe extern "system" fn cover_proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 unsafe extern "system" fn backing_proc(b: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_TIMER if wp.0 == DRAG_TIMER => {
-            drag_check_end();
-            LRESULT(0)
-        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -1018,109 +982,3 @@ unsafe extern "system" fn backing_proc(b: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
 }
 
-
-// ================================================================ Ziehen und Ablegen
-
-const DRAG_TIMER: usize = 0x5A44;
-/// Wie oft geprüft wird, ob die Maustaste wieder los ist.
-const DRAG_POLL_MS: u32 = 50;
-
-/// Drop-Ziel der Glas-, Klick- und Abdeck-Ebene. Nimmt selbst nie etwas an.
-#[implement(IDropTarget)]
-struct DragOpener {
-    layer: isize,
-}
-
-impl DragOpener {
-    fn open(&self, effect: *mut DROPEFFECT) {
-        if !effect.is_null() {
-            unsafe { *effect = DROPEFFECT_NONE };
-        }
-        let l = hw(self.layer);
-        drag_open(target_of(l), l);
-    }
-}
-
-#[allow(non_snake_case)]
-impl IDropTarget_Impl for DragOpener_Impl {
-    fn DragEnter(&self, _: Option<&IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        self.open(effect);
-        Ok(())
-    }
-    fn DragOver(&self, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        self.open(effect);
-        Ok(())
-    }
-    fn DragLeave(&self) -> windows::core::Result<()> {
-        Ok(())
-    }
-    fn Drop(&self, _: Option<&IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> windows::core::Result<()> {
-        // Losgelassen, bevor Helium übernehmen konnte: nichts tun (der Zeitgeber stellt zurück).
-        if !effect.is_null() {
-            unsafe { *effect = DROPEFFECT_NONE };
-        }
-        Ok(())
-    }
-}
-
-fn register_drop(w: HWND) {
-    let t: IDropTarget = DragOpener { layer: w.0 as isize }.into();
-    unsafe {
-        let _ = RegisterDragDrop(w, &t);
-    }
-}
-
-/// Helium für die Dauer des Ziehvorgangs deckend machen (Farbschlüssel aus).
-fn drag_open(t: HWND, layer: HWND) {
-    if t.0.is_null() || DRAG_OPEN.with(|d| d.borrow().contains_key(&(t.0 as isize))) {
-        return;
-    }
-    unsafe {
-        if !IsWindow(t).as_bool() {
-            return;
-        }
-        let mut key = COLORREF(0);
-        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
-        if GetLayeredWindowAttributes(t, Some(&mut key), None, Some(&mut flags)).is_err() || flags.0 & LWA_COLORKEY.0 == 0 {
-            return;
-        }
-        if SetLayeredWindowAttributes(t, COLORREF(0), 255, LWA_ALPHA).is_err() {
-            return;
-        }
-        DRAG_OPEN.with(|d| d.borrow_mut().insert(t.0 as isize, key.0));
-        if DRAG_TIMER_WND.with(|c| c.get()) == 0 && SetTimer(layer, DRAG_TIMER, DRAG_POLL_MS, None) != 0 {
-            DRAG_TIMER_WND.with(|c| c.set(layer.0 as isize));
-        }
-    }
-}
-
-fn button_down(vk: VIRTUAL_KEY) -> bool {
-    unsafe { (GetAsyncKeyState(vk.0 as i32) as u16) & 0x8000 != 0 }
-}
-
-/// Ziehvorgang vorbei (alle Maustasten los)? Dann Farbschlüssel zurück.
-fn drag_check_end() {
-    // Physische Tasten: bei vertauschten Maustasten zählt auch die rechte.
-    if button_down(VK_LBUTTON) || button_down(VK_RBUTTON) || button_down(VK_MBUTTON) {
-        return;
-    }
-    drag_restore_all();
-}
-
-fn drag_restore_all() {
-    let w = DRAG_TIMER_WND.with(|c| c.replace(0));
-    if w != 0 {
-        unsafe {
-            let _ = KillTimer(hw(w), DRAG_TIMER);
-        }
-    }
-    let list: Vec<(isize, u32)> = DRAG_OPEN.with(|d| d.borrow_mut().drain().collect());
-    for (t, key) in list {
-        let t = hw(t);
-        unsafe {
-            if IsWindow(t).as_bool() && GetWindowLongPtrW(t, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize != 0 {
-                let _ = SetLayeredWindowAttributes(t, COLORREF(key), 255, LWA_COLORKEY);
-            }
-        }
-    }
-}

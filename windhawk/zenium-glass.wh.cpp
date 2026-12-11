@@ -32,10 +32,12 @@ window without any delay and Helium no longer needs a patched shortcut.
   to Helium (moving, resizing, buttons, hover).
 - Drag and drop (bookmarks into folders, links, files) is not made of mouse messages that
   could be handed on: Windows looks for the drop target itself, and in the transparent areas
-  it finds the glass layer instead of Helium. So the layers register a drop target that only
-  makes Helium fully opaque (no color key) until the mouse button is released. From the next
-  mouse move on, Helium handles the drag itself everywhere; the bar shows without glass
-  during the drag.
+  it finds the glass layer instead of Helium. So the layers register a drop target that passes
+  every call unchanged to Helium's own drop target for that window (the mod learns it by
+  watching RegisterDragDrop). For drags that start in Helium itself (bookmarks, links), the
+  mod also makes WindowFromPoint report Helium instead of the layer at see-through spots, so
+  Windows hands the drag to Helium directly. The glass stays visible while dragging. Windows
+  that existed before the mod was loaded get this after Helium is restarted.
 - Only processes whose path contains "helium" are touched. Google Chrome and other
   Chromium browsers named chrome.exe are left alone.
 
@@ -385,48 +387,93 @@ static LRESULT CALLBACK LayerProc(HWND, UINT, WPARAM, LPARAM);
 
 // ------------------------------------------------------------------ Ziehen und Ablegen
 // Windows sucht das Ziel eines Ziehvorgangs per WindowFromPoint. An den durchsichtigen Stellen
-// ist das eine unserer Ebenen statt Helium: Ordner klappen nicht auf, Ablegen geht nicht.
-// Kommt ein Ziehvorgang über eine Ebene, wird Helium bis zum Loslassen ganz deckend.
+// ist das eine unserer Ebenen statt Helium. Die Ebenen haben deshalb ein Drop-Ziel, das jeden
+// Aufruf unverändert an Heliums eigenes Drop-Ziel für dieses Fenster weiterreicht (gleiche
+// Bildschirmkoordinaten, gleiche Daten). Helium sieht den Ziehvorgang so überall, das Glas bleibt.
+// Heliums Drop-Ziel kennen wir, weil der Mod RegisterDragDrop abfängt (Chromium meldet es beim
+// Anlegen des Fensters an). Fenster, die vor dem Laden des Mods entstanden sind, bekommen die
+// Weiterleitung erst nach einem Neustart von Helium.
 
-static const UINT_PTR kDragTimer = 0x5A44;
-static const UINT kDragPollMs = 50;
-static std::unordered_map<HWND, COLORREF> g_dragOpen;  // deckend gemacht -> Farbschlüssel
-static HWND g_dragTimerWnd = nullptr;
+static std::mutex g_dropMutex;
+static std::unordered_map<HWND, IDropTarget*> g_heliumDrop;  // je eine eigene Referenz
+
+static IDropTarget* HeliumDropTarget(HWND t) {
+    std::lock_guard<std::mutex> lock(g_dropMutex);
+    auto it = g_heliumDrop.find(t);
+    if (it == g_heliumDrop.end()) {
+        // Falls Chromium das Ziel an einem Kindfenster angemeldet hat: eines in diesem Fenster.
+        for (it = g_heliumDrop.begin(); it != g_heliumDrop.end(); ++it)
+            if (GetAncestor(it->first, GA_ROOT) == t) break;
+        if (it == g_heliumDrop.end()) return nullptr;
+    }
+    it->second->AddRef();
+    return it->second;
+}
+
+using RegisterDragDrop_t = decltype(&RegisterDragDrop);
+static RegisterDragDrop_t RegisterDragDrop_Orig = nullptr;
+using RevokeDragDrop_t = decltype(&RevokeDragDrop);
+static RevokeDragDrop_t RevokeDragDrop_Orig = nullptr;
+
+static HRESULT WINAPI RegisterDragDrop_Hook(HWND h, IDropTarget* t) {
+    HRESULT hr = RegisterDragDrop_Orig(h, t);
+    if (SUCCEEDED(hr) && t && h) {
+        std::lock_guard<std::mutex> lock(g_dropMutex);
+        t->AddRef();
+        auto [it, fresh] = g_heliumDrop.try_emplace(h, t);
+        if (!fresh) {
+            it->second->Release();
+            it->second = t;
+        }
+    }
+    return hr;
+}
+
+static HRESULT WINAPI RevokeDragDrop_Hook(HWND h) {
+    IDropTarget* old = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_dropMutex);
+        auto it = g_heliumDrop.find(h);
+        if (it != g_heliumDrop.end()) {
+            old = it->second;
+            g_heliumDrop.erase(it);
+        }
+    }
+    if (old) old->Release();
+    return RevokeDragDrop_Orig(h);
+}
 
 static HWND TargetOf(HWND b);
 
-static void DragOpen(HWND t, HWND layer) {
-    if (!t || !IsWindow(t) || g_dragOpen.count(t)) return;
-    COLORREF key = 0;
-    DWORD flags = 0;
-    if (!GetLayeredWindowAttributes(t, &key, nullptr, &flags) || !(flags & LWA_COLORKEY)) return;
-    if (!SetLayeredWindowAttributes(t, 0, 255, LWA_ALPHA)) return;
-    g_dragOpen[t] = key;
-    if (!g_dragTimerWnd && SetTimer(layer, kDragTimer, kDragPollMs, nullptr)) g_dragTimerWnd = layer;
+// Zieht Helium selbst (Lesezeichen, Links, Tabs nach außen), läuft die Zielsuche von Windows
+// hier im Helium-Prozess. Dafür liefert WindowFromPoint an durchsichtigen Stellen Helium statt
+// unserer Ebene: Helium sieht dann einen einzigen durchgehenden Ziehvorgang, ohne Verlassen/
+// Wiederbetreten an jeder Kante zwischen Glas und Symbol (das würde z. B. das Aufklappen eines
+// Lesezeichenordners beim Drüberhalten jedes Mal neu starten). Für alle anderen Aufrufer ist
+// das ebenso richtig: an dieser Stelle ist für den Nutzer Helium.
+static bool IsOurLayer(HWND w) {
+    wchar_t cls[40];
+    if (!w || !GetClassNameW(w, cls, 40)) return false;
+    return wcscmp(cls, kLayerClass) == 0 || wcscmp(cls, L"ZeniumGlassModCover") == 0;
 }
 
-static void DragRestoreAll() {
-    if (g_dragTimerWnd) KillTimer(g_dragTimerWnd, kDragTimer);
-    g_dragTimerWnd = nullptr;
-    for (auto& [t, key] : g_dragOpen) {
-        if (IsWindow(t) && (GetWindowLongPtrW(t, GWL_EXSTYLE) & WS_EX_LAYERED))
-            SetLayeredWindowAttributes(t, key, 255, LWA_COLORKEY);
+using WindowFromPoint_t = decltype(&WindowFromPoint);
+static WindowFromPoint_t WindowFromPoint_Orig = nullptr;
+
+static HWND WINAPI WindowFromPoint_Hook(POINT p) {
+    HWND w = WindowFromPoint_Orig(p);
+    if (!g_unloading && IsOurLayer(w)) {
+        HWND t = TargetOf(w);
+        if (t && IsWindow(t)) return t;
     }
-    g_dragOpen.clear();
+    return w;
 }
 
-static void DragCheckEnd() {
-    // Physische Tasten: bei vertauschten Maustasten zählt auch die rechte.
-    if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) |
-         GetAsyncKeyState(VK_MBUTTON)) & 0x8000) return;
-    DragRestoreAll();
-}
-
-// Drop-Ziel der Ebenen. Nimmt selbst nie etwas an.
+// Drop-Ziel der Ebenen: reicht alles an Heliums Drop-Ziel des zugehörigen Fensters weiter.
 class LayerDropTarget : public IDropTarget {
    public:
     explicit LayerDropTarget(HWND layer) : layer_(layer) {}
-    virtual ~LayerDropTarget() = default;
+    virtual ~LayerDropTarget() { Forget(); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         if (riid == IID_IUnknown || riid == IID_IDropTarget) {
@@ -443,37 +490,58 @@ class LayerDropTarget : public IDropTarget {
         if (!r) delete this;
         return r;
     }
-    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject*, DWORD, POINTL, DWORD* effect) override {
-        return Open(effect);
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD keys, POINTL pt, DWORD* effect) override {
+        Forget();
+        cur_ = HeliumDropTarget(TargetOf(layer_));
+        if (!cur_) {
+            if (effect) *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+        return cur_->DragEnter(data, keys, pt, effect);
     }
-    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD* effect) override { return Open(effect); }
-    HRESULT STDMETHODCALLTYPE DragLeave() override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override {
-        // Losgelassen, bevor Helium übernehmen konnte: nichts tun (Zeitgeber stellt zurück).
-        if (effect) *effect = DROPEFFECT_NONE;
-        return S_OK;
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL pt, DWORD* effect) override {
+        if (!cur_) {
+            if (effect) *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+        return cur_->DragOver(keys, pt, effect);
+    }
+    HRESULT STDMETHODCALLTYPE DragLeave() override {
+        HRESULT hr = cur_ ? cur_->DragLeave() : S_OK;
+        Forget();
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD keys, POINTL pt, DWORD* effect) override {
+        if (!cur_) {
+            if (effect) *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+        HRESULT hr = cur_->Drop(data, keys, pt, effect);
+        Forget();
+        return hr;
     }
 
    private:
-    HRESULT Open(DWORD* effect) {
-        if (effect) *effect = DROPEFFECT_NONE;
-        DragOpen(TargetOf(layer_), layer_);
-        return S_OK;
+    void Forget() {
+        if (cur_) cur_->Release();
+        cur_ = nullptr;
     }
     HWND layer_;
+    IDropTarget* cur_ = nullptr;  // Heliums Ziel während eines Ziehvorgangs
     std::atomic<ULONG> refs_{1};
 };
 
 static void RegisterDrop(HWND w) {
     auto* t = new LayerDropTarget(w);
-    RegisterDragDrop(w, t);  // hält bei Erfolg eine eigene Referenz
+    // Am Hook vorbei: unsere Ebenen sind keine Helium-Fenster.
+    if (RegisterDragDrop_Orig) RegisterDragDrop_Orig(w, t);
+    else RegisterDragDrop(w, t);  // hält bei Erfolg eine eigene Referenz
     t->Release();
 }
 
 static void DestroyLayerWindow(HWND w) {
     if (!w) return;
-    if (w == g_dragTimerWnd) DragRestoreAll();
-    RevokeDragDrop(w);
+    RevokeDragDrop_Orig ? RevokeDragDrop_Orig(w) : RevokeDragDrop(w);
     DestroyWindow(w);
 }
 
@@ -915,12 +983,6 @@ static LRESULT CALLBACK CoverProc(HWND b, UINT msg, WPARAM wp, LPARAM lp) {
 
 static LRESULT CALLBACK LayerProc(HWND b, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-        case WM_TIMER:
-            if (wp == kDragTimer) {
-                DragCheckEnd();
-                return 0;
-            }
-            break;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_PAINT: {
@@ -1193,6 +1255,9 @@ BOOL Wh_ModInit() {
     LoadLook();
 
     WindhawkUtils::SetFunctionHook(CreateWindowExW, CreateWindowExW_Hook, &CreateWindowExW_Orig);
+    WindhawkUtils::SetFunctionHook(RegisterDragDrop, RegisterDragDrop_Hook, &RegisterDragDrop_Orig);
+    WindhawkUtils::SetFunctionHook(RevokeDragDrop, RevokeDragDrop_Hook, &RevokeDragDrop_Orig);
+    WindhawkUtils::SetFunctionHook(WindowFromPoint, WindowFromPoint_Hook, &WindowFromPoint_Orig);
     return TRUE;
 }
 

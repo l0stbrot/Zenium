@@ -119,10 +119,11 @@ longer follows the tab.
 - Real Mica/Acrylic directly on Helium (without a color key) is not possible from outside, because Chromium
   paints its window fully opaque.
 - No glass in fullscreen (video, F11).
-- **Drag and drop:** see-through spots let the mouse pass to the window behind Helium, and Windows picks the
-  drop target by what is under the mouse. Since 1.5.3 Zenium makes Helium fully opaque as soon as a drag
-  (bookmark, link, file) moves over a see-through spot, until the mouse button is released. Dropping then
-  works everywhere, but the bar shows without glass during the drag.
+- **Drag and drop (Classic mode):** see-through spots let the mouse pass to Zenium's layer behind Helium. Clicks
+  and hover are handed on, but drag and drop is not: Windows asks the window under the mouse directly, so
+  dragging a bookmark onto a folder only works over its icon or text, not over the see-through background.
+  A process outside Helium cannot hand a drag on to Helium. The Windhawk mode (mod 1.1.3+) fixes this
+  from inside Helium and keeps the glass while dragging.
 - The media player volume changes all of Helium in the Windows mixer, not a single tab.
 
 ## Privacy
