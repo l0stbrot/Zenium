@@ -233,7 +233,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "zenium"
-version = "1.5.2"
+version = "1.5.3"
 dependencies = [
  "windows",
  "zenium-glass",
@@ -245,6 +245,7 @@ name = "zenium-glass"
 version = "1.0.2"
 dependencies = [
  "windows",
+ "windows-core",
 ]
 
 [[package]]

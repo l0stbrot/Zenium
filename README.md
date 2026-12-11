@@ -119,6 +119,10 @@ longer follows the tab.
 - Real Mica/Acrylic directly on Helium (without a color key) is not possible from outside, because Chromium
   paints its window fully opaque.
 - No glass in fullscreen (video, F11).
+- **Drag and drop:** see-through spots let the mouse pass to the window behind Helium, and Windows picks the
+  drop target by what is under the mouse. Since 1.5.3 Zenium makes Helium fully opaque as soon as a drag
+  (bookmark, link, file) moves over a see-through spot, until the mouse button is released. Dropping then
+  works everywhere, but the bar shows without glass during the drag.
 - The media player volume changes all of Helium in the Windows mixer, not a single tab.
 
 ## Privacy

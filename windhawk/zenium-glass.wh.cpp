@@ -2,13 +2,13 @@
 // @id              zenium-glass
 // @name            Zenium Glass for Helium
 // @description     Frosted-glass tab bar for the Helium browser, applied from inside Helium (Windhawk mode of Zenium)
-// @version         1.1.2
+// @version         1.1.3
 // @author          Zenium
 // @license         PolyForm-Noncommercial-1.0.0
 // @include         chrome.exe
 // @include         helium.exe
 // @architecture    x86-64
-// @compilerOptions -ldwmapi -lcomctl32 -lgdi32
+// @compilerOptions -ldwmapi -lcomctl32 -lgdi32 -lole32
 // ==/WindhawkMod==
 
 // ==WindhawkModReadme==
@@ -30,6 +30,12 @@ window without any delay and Helium no longer needs a patched shortcut.
   transparent. Behind Helium the mod places a glass layer (Acrylic or clear tint, drawn by
   Windows/DWM) and an invisible click layer that hands clicks in the transparent areas back
   to Helium (moving, resizing, buttons, hover).
+- Drag and drop (bookmarks into folders, links, files) is not made of mouse messages that
+  could be handed on: Windows looks for the drop target itself, and in the transparent areas
+  it finds the glass layer instead of Helium. So the layers register a drop target that only
+  makes Helium fully opaque (no color key) until the mouse button is released. From the next
+  mouse move on, Helium handles the drag itself everywhere; the bar shows without glass
+  during the drag.
 - Only processes whose path contains "helium" are touched. Google Chrome and other
   Chromium browsers named chrome.exe are left alone.
 
@@ -99,7 +105,7 @@ Otherwise the settings below are used.
 #include <vector>
 
 // Version für Zenium (Fenster-Eigenschaft "ZeniumGlassMod"): 100 = 1.0.0
-static const UINT_PTR kModVersion = 111;
+static const UINT_PTR kModVersion = 113;
 
 // Unsichtbare Zeichen im Titel der Startseite (Tab-Manager-Erweiterung), siehe Readme.
 static const wchar_t kStartMarker[] = L"\u2063\u2060";
@@ -377,12 +383,107 @@ static void ApplyGlassAlpha(HWND g) {
 
 static LRESULT CALLBACK LayerProc(HWND, UINT, WPARAM, LPARAM);
 
+// ------------------------------------------------------------------ Ziehen und Ablegen
+// Windows sucht das Ziel eines Ziehvorgangs per WindowFromPoint. An den durchsichtigen Stellen
+// ist das eine unserer Ebenen statt Helium: Ordner klappen nicht auf, Ablegen geht nicht.
+// Kommt ein Ziehvorgang über eine Ebene, wird Helium bis zum Loslassen ganz deckend.
+
+static const UINT_PTR kDragTimer = 0x5A44;
+static const UINT kDragPollMs = 50;
+static std::unordered_map<HWND, COLORREF> g_dragOpen;  // deckend gemacht -> Farbschlüssel
+static HWND g_dragTimerWnd = nullptr;
+
+static HWND TargetOf(HWND b);
+
+static void DragOpen(HWND t, HWND layer) {
+    if (!t || !IsWindow(t) || g_dragOpen.count(t)) return;
+    COLORREF key = 0;
+    DWORD flags = 0;
+    if (!GetLayeredWindowAttributes(t, &key, nullptr, &flags) || !(flags & LWA_COLORKEY)) return;
+    if (!SetLayeredWindowAttributes(t, 0, 255, LWA_ALPHA)) return;
+    g_dragOpen[t] = key;
+    if (!g_dragTimerWnd && SetTimer(layer, kDragTimer, kDragPollMs, nullptr)) g_dragTimerWnd = layer;
+}
+
+static void DragRestoreAll() {
+    if (g_dragTimerWnd) KillTimer(g_dragTimerWnd, kDragTimer);
+    g_dragTimerWnd = nullptr;
+    for (auto& [t, key] : g_dragOpen) {
+        if (IsWindow(t) && (GetWindowLongPtrW(t, GWL_EXSTYLE) & WS_EX_LAYERED))
+            SetLayeredWindowAttributes(t, key, 255, LWA_COLORKEY);
+    }
+    g_dragOpen.clear();
+}
+
+static void DragCheckEnd() {
+    // Physische Tasten: bei vertauschten Maustasten zählt auch die rechte.
+    if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) |
+         GetAsyncKeyState(VK_MBUTTON)) & 0x8000) return;
+    DragRestoreAll();
+}
+
+// Drop-Ziel der Ebenen. Nimmt selbst nie etwas an.
+class LayerDropTarget : public IDropTarget {
+   public:
+    explicit LayerDropTarget(HWND layer) : layer_(layer) {}
+    virtual ~LayerDropTarget() = default;
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == IID_IDropTarget) {
+            *ppv = static_cast<IDropTarget*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = --refs_;
+        if (!r) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject*, DWORD, POINTL, DWORD* effect) override {
+        return Open(effect);
+    }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD* effect) override { return Open(effect); }
+    HRESULT STDMETHODCALLTYPE DragLeave() override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override {
+        // Losgelassen, bevor Helium übernehmen konnte: nichts tun (Zeitgeber stellt zurück).
+        if (effect) *effect = DROPEFFECT_NONE;
+        return S_OK;
+    }
+
+   private:
+    HRESULT Open(DWORD* effect) {
+        if (effect) *effect = DROPEFFECT_NONE;
+        DragOpen(TargetOf(layer_), layer_);
+        return S_OK;
+    }
+    HWND layer_;
+    std::atomic<ULONG> refs_{1};
+};
+
+static void RegisterDrop(HWND w) {
+    auto* t = new LayerDropTarget(w);
+    RegisterDragDrop(w, t);  // hält bei Erfolg eine eigene Referenz
+    t->Release();
+}
+
+static void DestroyLayerWindow(HWND w) {
+    if (!w) return;
+    if (w == g_dragTimerWnd) DragRestoreAll();
+    RevokeDragDrop(w);
+    DestroyWindow(w);
+}
+
 static HWND CreateLayer(HWND target, bool clickLayer) {
     HWND w = CreateWindowExW(
         (clickLayer ? WS_EX_LAYERED : 0) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         kLayerClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, g_inst, nullptr);
     if (!w) return nullptr;
     SetWindowLongPtrW(w, GWLP_USERDATA, (LONG_PTR)target);
+    RegisterDrop(w);
     if (clickLayer) {
         // Deckkraft 1 statt 0: bei 0 bekäme das Fenster keine Mausklicks.
         SetLayeredWindowAttributes(w, 0, 1, LWA_ALPHA);
@@ -404,6 +505,7 @@ static HWND CreateCover(HWND target) {
                              0, 0, 0, 0, nullptr, nullptr, g_inst, nullptr);
     if (!w) return nullptr;
     SetWindowLongPtrW(w, GWLP_USERDATA, (LONG_PTR)target);
+    RegisterDrop(w);
     DWORD none = 0xFFFFFFFE;
     DwmSetWindowAttribute(w, 34 /* DWMWA_BORDER_COLOR */, &none, sizeof(none));
     SetWindowRgn(w, CreateRectRgn(0, 0, 0, 0), FALSE);
@@ -411,7 +513,7 @@ static HWND CreateCover(HWND target) {
 }
 
 static void DestroyCover(WinState& s) {
-    if (s.cover) DestroyWindow(s.cover);
+    DestroyLayerWindow(s.cover);
     s.cover = nullptr;
     s.coverRects.clear();
     s.coverRadius = -1;
@@ -464,8 +566,8 @@ static void UpdateCover(HWND h, WinState& s) {
 
 static void DestroyLayers(WinState& s) {
     DestroyCover(s);
-    if (s.glass) DestroyWindow(s.glass);
-    if (s.click) DestroyWindow(s.click);
+    DestroyLayerWindow(s.glass);
+    DestroyLayerWindow(s.click);
     s.glass = s.click = nullptr;
     s.round = -1;
 }
@@ -813,6 +915,12 @@ static LRESULT CALLBACK CoverProc(HWND b, UINT msg, WPARAM wp, LPARAM lp) {
 
 static LRESULT CALLBACK LayerProc(HWND b, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_TIMER:
+            if (wp == kDragTimer) {
+                DragCheckEnd();
+                return 0;
+            }
+            break;
         case WM_MOUSEACTIVATE:
             return MA_NOACTIVATE;
         case WM_PAINT: {
